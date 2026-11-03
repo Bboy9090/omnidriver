@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>OmniDriver 2.0 — Cross-Platform Precision Driver Discovery & Phone Repair Suite</title>
+  <link rel="icon" type="image/x-icon" href="favicon.ico">
+  <link rel="stylesheet" href="style.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+</head>
+<body>
+  <div class="app-container">
+    
+    <!-- Top Cyberpunk Glassmorphic Header -->
+    <header class="header">
+      <div class="brand">
+        <div class="logo-wrapper">
+          <img src="icon.jpg" alt="OmniDriver Logo" class="brand-logo">
+          <div class="logo-glow"></div>
+        </div>
+        <div class="brand-text">
+          <div class="brand-title">
+            <span class="gradient-text">OMNIDRIVER</span>
+            <span class="version-badge">v2.0 Extreme</span>
+          </div>
+          <p class="brand-subtitle">Cross-Platform Hardware Diagnostics & Mobile Firmware Toolkit</p>
+        </div>
+      </div>
+
+      <div class="system-telemetry-pill">
+        <div class="pill-item">
+          <span class="dot active"></span>
+          <span id="osBadge">Windows x64</span>
+        </div>
+        <div class="pill-divider"></div>
+        <div class="pill-item">
+          <span class="cloud-icon">☁️</span>
+          <span id="cloudStatus">Google Cloud Sync: Active</span>
+        </div>
+        <div class="pill-divider"></div>
+        <div class="pill-item">
+          <span class="shield-icon">🛡️</span>
+          <span>WHQL Verified</span>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <!-- Dynamic Generalized Fix Button -->
+        <button id="btnSmartFix" class="btn btn-emerald pulse-btn">
+          <span class="icon">⚡</span> <span id="lblSmartFix">Smart Auto-Fix & Diagnostics</span>
+        </button>
+        <!-- Dedicated Phone Repair Suite Launcher -->
+        <button id="btnOpenPhoneSuite" class="btn btn-amber">
+          <span class="icon">📱</span> Phone Repair Toolkit
+        </button>
+        <!-- Apple Developer Hub Launcher -->
+        <button id="btnOpenAppleSuite" class="btn btn-glass" style="border-color: rgba(255,255,255,0.25);">
+          <span class="icon">🍏</span> Apple Dev Hub
+        </button>
+        <button id="btnRescan" class="btn btn-cyan">
+          <span class="icon">🔄</span> Rescan Hardware
+        </button>
+        <button id="btnGoogleSync" class="btn btn-glass">
+          <span class="icon">☁️</span> GCS Vault Sync
+        </button>
+      </div>
+    </header>
+
+    <!-- Telemetry Metric Cards -->
+    <section class="metrics-grid">
+      <div class="metric-card cyan">
+        <div class="metric-header">
+          <span class="metric-label">TOTAL DEVICES</span>
+          <span class="metric-icon">💻</span>
+        </div>
+        <div class="metric-value" id="valTotal">--</div>
+        <div class="metric-footer">Hardware nodes registered</div>
+      </div>
+
+      <div class="metric-card amber">
+        <div class="metric-header">
+          <span class="metric-label">GENERIC FALLBACKS</span>
+          <span class="metric-icon">🔄</span>
+        </div>
+        <div class="metric-value" id="valFallbacks">--</div>
+        <div class="metric-footer">Missing vendor multi-touch / features</div>
+      </div>
+
+      <div class="metric-card rose">
+        <div class="metric-header">
+          <span class="metric-label">HARDWARE ERRORS</span>
+          <span class="metric-icon">🔴</span>
+        </div>
+        <div class="metric-value" id="valErrors">--</div>
+        <div class="metric-footer">Code 28 / Code 10 / filter locks</div>
+      </div>
+
+      <div class="metric-card purple">
+        <div class="metric-header">
+          <span class="metric-label">PHONE FLASHING DEVICES</span>
+          <span class="metric-icon">📱</span>
+        </div>
+        <div class="metric-value" id="valPhone">--</div>
+        <div class="metric-footer">MTK / Qualcomm / Samsung / Fastboot</div>
+      </div>
+    </section>
+
+    <!-- Main Workspace Split -->
+    <main class="workspace">
+      
+      <!-- Left Column: Filter & Device Stream -->
+      <section class="device-stream-panel">
+        <div class="stream-toolbar">
+          <div class="filter-tabs">
+            <button class="tab-btn active" data-cat="all">All Devices <span class="tab-count" id="countAll">0</span></button>
+            <button class="tab-btn" data-cat="attention">⚠️ Attention <span class="tab-count" id="countAttention">0</span></button>
+            <button class="tab-btn" data-cat="fallback">🔄 Generic Fallback <span class="tab-count" id="countFallback">0</span></button>
+            <button class="tab-btn" data-cat="error">🔴 Errors <span class="tab-count" id="countError">0</span></button>
+            <button class="tab-btn" data-cat="phone">📱 Phone Repair <span class="tab-count" id="countPhone">0</span></button>
+          </div>
+
+          <div class="search-box">
+            <span class="search-icon">🔍</span>
+            <input type="text" id="searchInput" placeholder="Filter by Name, Vendor, VID/PID, Class...">
+          </div>
+        </div>
+
+        <div class="device-list-container" id="deviceList">
+          <div class="loading-state">
+            <div class="radar-spinner"></div>
+            <p>Scanning system hardware nodes & cross-referencing driver databases...</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Column: Deep Inspector & Miracle Matcher -->
+      <section class="inspector-panel">
+        
+        <div class="panel-header">
+          <h3>DEVICE INSPECTOR & MIRACLE MATCHER</h3>
+          <span class="badge badge-purple" id="inspectorClassBadge">System Device</span>
+        </div>
+
+        <div class="inspector-body" id="inspectorBody">
+          <div class="empty-selection">
+            <div class="empty-icon">🎯</div>
+            <h4>Select Any Device to Run Miracle Matcher</h4>
+            <p>OmniDriver will cross-reference its hardware ID, vendor subsystem, and compatible protocols to find the exact or miracle-paired driver.</p>
+          </div>
+        </div>
+
+      </section>
+
+    </main>
+
+    <!-- Cross-Platform Compatibility Footer -->
+    <footer class="footer">
+      <div class="footer-left">
+        <span>🌐 <strong>Cross-Platform Universal Architecture:</strong> Native Windows (PnP/CIM) • Linux (udev/lspci) • macOS (IOKit)</span>
+      </div>
+      <div class="footer-right">
+        <span>Powered by <strong>Google Cloud</strong> (Analytics 4 • GCS Vault • Gemini AI Driver Engine)</span>
+      </div>
+    </footer>
+
+  </div>
+
+  <!-- Phone Repair & Firmware Flashing Modal Dialog -->
+  <div id="phoneModal" class="modal-backdrop" style="display: none;">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3>📱 Phone Repair & Firmware Flashing Suite</h3>
+        <button id="btnClosePhoneModal" class="modal-close-btn">&times;</button>
+      </div>
+      
+      <div class="modal-body">
+        <p style="font-size: 0.85rem; color: var(--text-muted); line-height: 1.5;">
+          Universal Driver Unlatcher, Zombie Filter Purger, & Mode Switcher for <strong>UAT PRO</strong>, <strong>SamFwTool</strong>, <strong>SP Flash Tool</strong>, and <strong>QFIL</strong>.
+        </p>
+
+        <!-- Dynamic Conflict Banner -->
+        <div id="phoneConflictAlert" class="conflict-alert" style="display: none;">
+          <div class="conflict-alert-text" id="conflictAlertText">
+            ⚠️ Conflicting USB filter (libusb0/winusb) latched onto COM Port!
+          </div>
+          <button class="btn btn-rose" style="padding: 6px 14px; font-size: 0.8rem;" onclick="purgeFiltersNow()">
+            🧹 Purge Zombie Filters Now
+          </button>
+        </div>
+
+        <!-- Real-Time Auto-Grab & Power State Guardian Station -->
+        <div class="inspector-card" style="margin-bottom: 14px; background: linear-gradient(135deg, rgba(16, 185, 129, 0.08) 0%, rgba(6, 182, 212, 0.08) 100%); border: 1px solid rgba(16, 185, 129, 0.3);">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+            <div style="display: flex; align-items: center; gap: 8px;">
+              <span class="dot active"></span>
+              <strong style="color: var(--emerald); font-size: 0.95rem;">⚡ Real-Time Auto-Grab Guardian</strong>
+              <span class="badge badge-emerald">ACTIVE</span>
+            </div>
+            <span id="guardianPowerStateBadge" class="badge badge-cyan">Listening on PnP Bus</span>
+          </div>
+
+          <p id="guardianStatusDesc" style="font-size: 0.82rem; color: #CBD5E1; margin-bottom: 12px; line-height: 1.5;">
+            Intelligently distinguishes <strong>Qualcomm Snapdragon EDL 9008</strong> (Powered OFF), <strong>MediaTek BROM</strong> (Powered OFF, 3s window), and <strong>Samsung MTP / Odin</strong> (Powered ON vs Download mode). Auto-purges zombie filters and binds high-speed COM ports.
+          </p>
+
+          <!-- Guardian Quick Actions -->
+          <div style="display: flex; flex-wrap: wrap; gap: 8px;">
+            <button class="btn btn-emerald pulse-btn" style="padding: 8px 14px; font-size: 0.82rem;" onclick="triggerAutoGrab()">
+              ⚡ 1-Click Auto-Grab 9008 / BROM
+            </button>
+            <button class="btn btn-cyan" style="padding: 8px 14px; font-size: 0.82rem;" onclick="rebootEdlAdb()">
+              ⚡ Reboot to EDL 9008 (ADB)
+            </button>
+            <button class="btn btn-amber" style="padding: 8px 14px; font-size: 0.82rem;" onclick="rebootDownloadAdb()">
+              📥 Reboot to Odin (ADB)
+            </button>
+            <button class="btn btn-glass" style="padding: 8px 14px; font-size: 0.82rem; border-color: rgba(255,255,255,0.25);" onclick="openTestPointGuide()">
+              📖 Test Point / 9008 Guide
+            </button>
+          </div>
+        </div>
+
+        <!-- 1-Click Flashing Mode Routers -->
+        <div>
+          <div class="card-title" style="margin-bottom: 10px;">1-Click Flashing Mode Driver Routers:</div>
+          <div class="phone-card-grid">
+            
+            <!-- MTK -->
+            <div class="phone-card">
+              <span class="phone-card-title">MediaTek (MTK)</span>
+              <span class="phone-card-mode">BROM & Preloader VCOM</span>
+              <p class="phone-card-desc">Unlatches libusb0 filters; binds MTK VCOM for UAT PRO & SP Flash Tool.</p>
+              <button class="btn btn-amber phone-card-btn" onclick="routeFlashingDriver('mtk')">
+                ⚡ Route MTK VCOM
+              </button>
+            </div>
+
+            <!-- Qualcomm -->
+            <div class="phone-card">
+              <span class="phone-card-title">Qualcomm EDL</span>
+              <span class="phone-card-mode">HS-USB QDLoader 9008</span>
+              <p class="phone-card-desc">Unbinds QHSUSB_BULK; binds signed Qualcomm 9008 for UAT / QFIL / SamFw.</p>
+              <button class="btn btn-cyan phone-card-btn" onclick="routeFlashingDriver('qualcomm')">
+                ⚡ Route Qualcomm 9008
+              </button>
+            </div>
+
+            <!-- Samsung -->
+            <div class="phone-card">
+              <span class="phone-card-title">Samsung Odin / FRP</span>
+              <span class="phone-card-mode">CDC Composite & Modem</span>
+              <p class="phone-card-desc">Binds Samsung Mobile USB Composite & Modem for SamFwTool FRP & Odin.</p>
+              <button class="btn btn-emerald phone-card-btn" onclick="routeFlashingDriver('samsung')">
+                ⚡ Route Samsung Modem
+              </button>
+            </div>
+
+            <!-- Fastboot -->
+            <div class="phone-card">
+              <span class="phone-card-title">Android Fastboot</span>
+              <span class="phone-card-mode">Bootloader Interface (WinUSB)</span>
+              <p class="phone-card-desc">Fixes 'waiting for device' in fastboot; binds signed WinUSB bootloader.</p>
+              <button class="btn btn-glass phone-card-btn" style="border-color: var(--purple); color: var(--purple);" onclick="routeFlashingDriver('fastboot')">
+                ⚡ Route Fastboot
+              </button>
+            </div>
+
+            <!-- Apple Normal -->
+            <div class="phone-card">
+              <span class="phone-card-title">Apple Mobile (Standard)</span>
+              <span class="phone-card-mode">usbaapl64 Driver</span>
+              <p class="phone-card-desc">Standard Apple Mobile Device driver for 3uTools and iTunes firmware restore.</p>
+              <button class="btn btn-glass phone-card-btn" onclick="routeFlashingDriver('apple_normal')">
+                🍏 Route usbaapl64
+              </button>
+            </div>
+
+            <!-- Apple PwnDFU -->
+            <div class="phone-card">
+              <span class="phone-card-title">Apple PwnDFU (libusbK)</span>
+              <span class="phone-card-mode">Exploit DFU Mode</span>
+              <p class="phone-card-desc">Routes libusbK for SamFwTool checkm8, Gaster, and PwnDFU exploit bypass.</p>
+              <button class="btn btn-rose phone-card-btn" onclick="routeFlashingDriver('apple_pwndfu')">
+                ⚡ Route PwnDFU
+              </button>
+            </div>
+
+          </div>
+        </div>
+
+        <!-- Force Unlatch Tool -->
+        <div class="inspector-card" style="margin-top: 10px;">
+          <div class="card-title">⚡ Force-Unlatch Latched Driver Node</div>
+          <p style="font-size: 0.8rem; color: var(--text-muted); margin-bottom: 10px;">
+            Forces Windows PnP to drop the cached driver binding so your flashing tool can latch onto the fresh driver.
+          </p>
+          <div style="display: flex; gap: 10px;">
+            <select id="selUnlatchDevice" style="flex: 1; padding: 10px; background: #0E101A; border: 1px solid var(--border-subtle); border-radius: 8px; color: var(--text-main); font-size: 0.85rem;">
+              <option value="">Select a USB or Phone device to unlatch...</option>
+            </select>
+            <button class="btn btn-amber" onclick="unlatchSelectedDevice()">
+              ⚡ Force Unlatch
+            </button>
+          </div>
+        </div>
+
+        <!-- Activity Log Console -->
+        <div>
+          <div class="card-title">Activity Console:</div>
+          <div id="phoneLogConsole" class="code-box" style="height: 120px; color: #73DA96;">
+            [Ready] OmniDriver Phone Repair Flashing Engine online.
+          </div>
+        </div>
+
+      </div>
+    </div>
+  </div>
+
+  <!-- Apple Developer Suite & Resource Modal Dialog -->
+  <div id="appleModal" class="modal-backdrop" style="display: none;">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3 style="color: #E2E8F0;"><span class="icon">🍏</span> Apple Developer Suite & Resource Hub</h3>
+        <button id="btnCloseAppleModal" class="modal-close-btn">&times;</button>
+      </div>
+
+      <div class="modal-body">
+        <p style="font-size: 0.85rem; color: var(--text-muted); line-height: 1.5;">
+          Manage App Store Connect API keys, developer certificates, iOS lockdown pairing records, and native Apple Boot Camp drivers.
+        </p>
+
+        <!-- Credentials Form -->
+        <div class="inspector-card">
+          <div class="card-title">🔑 Apple Developer & App Store Connect Credentials</div>
+          
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px;">
+            <div>
+              <label style="font-size: 0.78rem; color: var(--text-muted); display: block; margin-bottom: 4px;">Apple ID / Dev Account:</label>
+              <input type="text" id="inpAppleId" placeholder="developer@example.com" style="width: 100%; padding: 8px 12px; background: #0E101A; border: 1px solid var(--border-subtle); border-radius: 8px; color: var(--text-main); font-size: 0.85rem;">
+            </div>
+            <div>
+              <label style="font-size: 0.78rem; color: var(--text-muted); display: block; margin-bottom: 4px;">Developer Team ID (10-char):</label>
+              <input type="text" id="inpTeamId" placeholder="e.g. ABC1234XYZ" style="width: 100%; padding: 8px 12px; background: #0E101A; border: 1px solid var(--border-subtle); border-radius: 8px; color: var(--text-main); font-size: 0.85rem;">
+            </div>
+          </div>
+
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px;">
+            <div>
+              <label style="font-size: 0.78rem; color: var(--text-muted); display: block; margin-bottom: 4px;">App Store Connect Key ID:</label>
+              <input type="text" id="inpKeyId" placeholder="e.g. 2X9R4HXF34" style="width: 100%; padding: 8px 12px; background: #0E101A; border: 1px solid var(--border-subtle); border-radius: 8px; color: var(--text-main); font-size: 0.85rem;">
+            </div>
+            <div>
+              <label style="font-size: 0.78rem; color: var(--text-muted); display: block; margin-bottom: 4px;">Issuer ID (UUID):</label>
+              <input type="text" id="inpIssuerId" placeholder="e.g. 57246542-96fe-1a63-e053-0824d011072a" style="width: 100%; padding: 8px 12px; background: #0E101A; border: 1px solid var(--border-subtle); border-radius: 8px; color: var(--text-main); font-size: 0.85rem;">
+            </div>
+          </div>
+
+          <div style="margin-bottom: 12px;">
+            <label style="font-size: 0.78rem; color: var(--text-muted); display: block; margin-bottom: 4px;">AuthKey (.p8 Private Key Path):</label>
+            <input type="text" id="inpPrivateKeyPath" placeholder="C:\Users\...\AuthKey_2X9R4HXF34.p8" style="width: 100%; padding: 8px 12px; background: #0E101A; border: 1px solid var(--border-subtle); border-radius: 8px; color: var(--text-main); font-size: 0.85rem;">
+          </div>
+
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 16px;">
+            <div>
+              <label style="font-size: 0.78rem; color: var(--text-muted); display: block; margin-bottom: 4px;">App-Specific Password:</label>
+              <input type="password" id="inpAppSpecificPassword" placeholder="••••-••••-••••-••••" style="width: 100%; padding: 8px 12px; background: #0E101A; border: 1px solid var(--border-subtle); border-radius: 8px; color: var(--text-main); font-size: 0.85rem;">
+            </div>
+            <div>
+              <label style="font-size: 0.78rem; color: var(--text-muted); display: block; margin-bottom: 4px;">Apple System BUID:</label>
+              <input type="text" id="inpSystemBuid" value="31280360-378007380230884200" readonly style="width: 100%; padding: 8px 12px; background: #08090E; border: 1px solid var(--border-subtle); border-radius: 8px; color: var(--emerald); font-size: 0.85rem;">
+            </div>
+          </div>
+
+          <button class="btn btn-emerald" onclick="saveAppleConfig()">
+            💾 Save Apple Developer Credentials
+          </button>
+        </div>
+
+        <!-- Paired iOS Devices (Lockdown Vault) -->
+        <div class="inspector-card">
+          <div class="card-title" style="display: flex; justify-content: space-between;">
+            <span>📱 Paired iOS Devices (Lockdown Vault: C:\ProgramData\Apple\Lockdown)</span>
+            <span id="lblPairedCount" style="color: var(--cyan);">0 Devices</span>
+          </div>
+          <div id="pairedDevicesList" style="display: flex; flex-direction: column; gap: 6px; margin-top: 8px;">
+            <p style="font-size: 0.8rem; color: var(--text-muted);">Reading lockdown pairing records...</p>
+          </div>
+        </div>
+
+        <!-- Hardware & Driver Resources -->
+        <div class="inspector-card">
+          <div class="card-title">💻 Apple Mac Hardware & Driver Resources (MacBookPro16,1)</div>
+          <div id="appleResourcesInfo" style="font-size: 0.82rem; color: var(--text-muted); line-height: 1.6;">
+            • Model: MacBookPro16,1 (2019 16-inch Intel Core i7/i9 Architecture)<br>
+            • Trackpad: Precision Touchpad (AmtPtpDevice.inf - WHQL Verified)<br>
+            • Boot Camp: Boot Camp 6.1.7748 Installer Cached<br>
+            • Mobile Device Driver: usbaapl64.inf Available
+          </div>
+          <div style="margin-top: 12px;">
+            <a href="https://ipsw.me" target="_blank" class="btn btn-glass" style="display: inline-flex; text-decoration: none;">
+              🌐 Check Apple Signed IPSW Firmware
+            </a>
+          </div>
+        </div>
+
+      </div>
+  <!-- Test Point Guide Modal Dialog -->
+  <div id="testpointModal" class="modal-backdrop" style="display: none;">
+    <div class="modal-dialog" style="max-width: 720px;">
+      <div class="modal-header">
+        <h3 style="color: #38BDF8;"><span class="icon">📖</span> Qualcomm Snapdragon 9008 EDL Hardware Connection Guide</h3>
+        <button id="btnCloseTestPointModal" class="modal-close-btn">&times;</button>
+      </div>
+      <div class="modal-body" id="testpointModalBody">
+        <div class="loading-state">
+          <div class="radar-spinner"></div>
+          <p>Loading test point guidance...</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

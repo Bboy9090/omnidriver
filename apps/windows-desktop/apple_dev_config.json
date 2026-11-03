@@ -1,0 +1,12 @@
+﻿{
+  "_comment": "OmniDriver Apple Developer Credentials - Protected via Windows DPAPI",
+  "Encrypted": true,
+  "AppleId": "dev@apple.com",
+  "TeamId": "APPLEDEV01",
+  "KeyId": "2X9R4HXF34",
+  "IssuerId": "57246542-96fe-1a63-e053-0824d011072a",
+  "PrivateKeyPath": "",
+  "CertPath": "",
+  "AppSpecificPassword": "enc:AQAAANCMnd8BFdERjHoAwE/Cl+sBAAAAEgUyZTceLEqZ9LzoSUMwOAAAAAACAAAAAAAQZgAAAAEAACAAAAB712F5UBh/NVudXOgfaqpipUGNxijLW+9cXNNd0P3ZHwAAAAAOgAAAAAIAACAAAADkgDiD/ZuXRi83BEhfKhJKCm/FnFxg7BobqQ6sLsQ0ryAAAABYvHgCWKxgiEhuPZ/Jmh9NcPG10Zd6LQVKVYxCCjbi7UAAAADJDxp+FkRXYyj95woThVutYG8LRGVtFuIV+aD27U1fhW924hz5pz30esx+xAjiu+cWWG7PXUcBsa+KDftgHena",
+  "SystemBUID": "31280360-378007380230884200"
+}

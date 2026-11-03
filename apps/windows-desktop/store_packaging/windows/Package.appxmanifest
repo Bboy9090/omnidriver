@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+         xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+         xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+         xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+         IgnorableNamespaces="uap rescap desktop">
+  
+  <Identity Name="OmniDriver.Diagnostics"
+            ProcessorArchitecture="x64"
+            Publisher="CN=OmniDriverLab"
+            Version="2.0.0.0" />
+
+  <Properties>
+    <DisplayName>OmniDriver Hardware Diagnostics</DisplayName>
+    <PublisherDisplayName>OmniDriver Suite</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+    <Description>Certified hardware diagnostics, WHQL driver discovery, and Plug-and-Play health inspector for Windows PCs.</Description>
+  </Properties>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="x-generate" />
+  </Resources>
+
+  <Applications>
+    <Application Id="OmniDriverApp"
+                 Executable="OmniDriver_Store_Edition.exe"
+                 EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="OmniDriver Diagnostics"
+                          Description="Certified Hardware Diagnostics &amp; WHQL Driver Matcher"
+                          BackgroundColor="#12131C"
+                          Square150x150Logo="Assets\Square150x150Logo.png"
+                          Square44x44Logo="Assets\Square44x44Logo.png">
+        <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" />
+      </uap:VisualElements>
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <!-- Microsoft Store Desktop Bridge Capability -->
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>

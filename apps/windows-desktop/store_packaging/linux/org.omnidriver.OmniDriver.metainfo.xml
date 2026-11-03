@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.omnidriver.OmniDriver</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Proprietary</project_license>
+  <name>OmniDriver Diagnostics</name>
+  <summary>Cross-platform hardware diagnostics and driver discovery suite</summary>
+  <description>
+    <p>
+      OmniDriver Diagnostics provides deep system hardware discovery, USB inspection,
+      and certified WHQL driver matching for modern PCs and workstations.
+    </p>
+  </description>
+  <launchable type="desktop-id">org.omnidriver.OmniDriver.desktop</launchable>
+  <url type="homepage">https://github.com/omnidriver/diagnostics</url>
+  <releases>
+    <release version="2.0.0" date="2026-10-05">
+      <description>
+        <p>Release 2.0 with Miracle Matcher, health audits, and cross-platform diagnostics.</p>
+      </description>
+    </release>
+  </releases>
+</component>

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=OmniDriver Diagnostics
+Comment=Hardware Diagnostics & Certified Driver Discovery
+Exec=omnidriver
+Icon=org.omnidriver.OmniDriver
+Terminal=false
+Type=Application
+Categories=System;HardwareSettings;Utility;
+Keywords=driver;hardware;usb;diagnostics;pnp;
+StartupNotify=true

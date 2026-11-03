@@ -1,0 +1,27 @@
+{
+  "name": "omnidriver",
+  "version": "2.0.0",
+  "description": "Cross-Platform Precision Driver Discovery, Heuristic Miracle Matcher, and Google Cloud Hardware Telemetry Suite",
+  "main": "server.js",
+  "bin": {
+    "omnidriver": "./server.js"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js",
+    "test": "node test.js"
+  },
+  "keywords": [
+    "driver-finder",
+    "cross-platform",
+    "macbook-trackpad",
+    "windows",
+    "linux",
+    "macos",
+    "google-cloud",
+    "google-analytics",
+    "gemini-ai"
+  ],
+  "author": "Google DeepMind / Antigravity Agentic Team",
+  "license": "MIT"
+}

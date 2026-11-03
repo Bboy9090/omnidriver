@@ -1,0 +1,29 @@
+app-id: org.omnidriver.OmniDriver
+runtime: org.freedesktop.Platform
+runtime-version: '23.08'
+sdk: org.freedesktop.Sdk
+command: omnidriver
+finish-args:
+  - --share=ipc
+  - --socket=x11
+  - --socket=wayland
+  - --share=network
+  - --device=all
+  - --filesystem=home:ro
+modules:
+  - name: omnidriver
+    buildsystem: simple
+    build-commands:
+      - install -D omnidriver /app/bin/omnidriver
+      - install -D org.omnidriver.OmniDriver.desktop /app/share/applications/org.omnidriver.OmniDriver.desktop
+      - install -D org.omnidriver.OmniDriver.metainfo.xml /app/share/metainfo/org.omnidriver.OmniDriver.metainfo.xml
+      - install -D icon.png /app/share/icons/hicolor/256x256/apps/org.omnidriver.OmniDriver.png
+    sources:
+      - type: file
+        path: omnidriver
+      - type: file
+        path: org.omnidriver.OmniDriver.desktop
+      - type: file
+        path: org.omnidriver.OmniDriver.metainfo.xml
+      - type: file
+        path: icon.png
