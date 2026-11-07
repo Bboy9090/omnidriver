@@ -148,42 +148,135 @@ function scanLinuxDevices(callback) {
   });
 }
 
+function detectPhoneMode(vid, pid, name) {
+  const v = (vid || '').toUpperCase().replace(/^0X/, '');
+  const p = (pid || '').toUpperCase().replace(/^0X/, '');
+  const n = (name || '').toLowerCase();
+
+  // Apple iOS Devices
+  if (v === '05AC') {
+    if (p === '1281' || n.includes('recovery')) return { isPhone: true, mode: 'Apple Recovery Mode', category: 'phone' };
+    if (p === '1227' || n.includes('dfu')) return { isPhone: true, mode: 'Apple DFU Mode', category: 'phone' };
+    if (parseInt(p, 16) >= 0x1290 && parseInt(p, 16) <= 0x12AF) return { isPhone: true, mode: 'Apple Normal (iOS Active)', category: 'phone' };
+  }
+  // Google / Android Fastboot
+  if ((v === '18D1' || v === '04E8' || v === '2717' || v === '1949') && (p === 'D00D' || n.includes('fastboot'))) {
+    return { isPhone: true, mode: 'Android Fastboot Mode', category: 'phone' };
+  }
+  // Android ADB
+  if (n.includes('adb') || (v === '18D1' && (p === '4EE7' || p === '4EE2'))) {
+    return { isPhone: true, mode: 'Android ADB Mode', category: 'phone' };
+  }
+  // Samsung Odin / Download
+  if (v === '04E8' && (p === '685D' || n.includes('download') || n.includes('odin'))) {
+    return { isPhone: true, mode: 'Samsung Odin / Download Mode', category: 'phone' };
+  }
+  // Qualcomm 9008 EDL
+  if (v === '05C6' && (p === '9008' || n.includes('qdloader') || n.includes('9008'))) {
+    return { isPhone: true, mode: 'Qualcomm 9008 EDL Mode', category: 'phone' };
+  }
+  // MediaTek Preloader / BROM
+  if (v === '0E8D' && (p === '0003' || p === '2000' || n.includes('preloader') || n.includes('brom') || n.includes('mtk'))) {
+    return { isPhone: true, mode: 'MediaTek Preloader / BROM Mode', category: 'phone' };
+  }
+  return { isPhone: false, mode: 'None', category: 'working' };
+}
+
 function scanMacDevices(callback) {
-  exec('system_profiler SPUSBDataType SPPCIDataType -json', { maxBuffer: 10 * 1024 * 1024 }, (err, stdout) => {
+  // Primary Fast Scanner: ioreg IOUSB tree
+  exec('ioreg -p IOUSB -l -w 0', { maxBuffer: 10 * 1024 * 1024 }, (err, stdout) => {
     const list = [];
-    if (stdout) {
-      try {
-        const json = JSON.parse(stdout);
-        const parseNode = (node, cls) => {
-          if (!node) return;
-          if (Array.isArray(node)) return node.forEach(n => parseNode(n, cls));
-          if (node._name) {
-            list.push({
-              id: node.serial_num || node._name,
-              name: node._name,
-              deviceId: node._name,
-              className: cls,
-              service: 'IOKit',
-              status: 'Working OK',
-              errorCode: 0,
-              hasError: false,
-              isFallback: false,
-              isPhone: false,
-              flashingMode: 'None',
-              isPresent: true,
-              category: 'working',
-              hardwareIds: [node.vendor_id ? `VID_${node.vendor_id}` : node._name],
-              compatibleIds: [],
-              primaryHwId: node._name
-            });
-          }
-          if (node._items) parseNode(node._items, cls);
-        };
-        if (json.SPUSBDataType) parseNode(json.SPUSBDataType, 'USB');
-        if (json.SPPCIDataType) parseNode(json.SPPCIDataType, 'PCI');
-      } catch (e) {}
+    if (!err && stdout && stdout.includes('+-o')) {
+      const entries = stdout.split(/\+\-o\s+/);
+      for (const entry of entries) {
+        if (!entry.trim()) continue;
+        const nameMatch = entry.match(/^([^<]+)/);
+        const rawName = nameMatch ? nameMatch[1].trim().replace(/@.*$/, '') : 'USB Device';
+        const vidMatch = entry.match(/"idVendor"\s*=\s*(\d+)/);
+        const pidMatch = entry.match(/"idProduct"\s*=\s*(\d+)/);
+        const prodMatch = entry.match(/"kUSBProductString"\s*=\s*"([^"]+)"/) || entry.match(/"USB Product Name"\s*=\s*"([^"]+)"/);
+        const vendMatch = entry.match(/"kUSBVendorString"\s*=\s*"([^"]+)"/) || entry.match(/"USB Vendor Name"\s*=\s*"([^"]+)"/);
+        const serialMatch = entry.match(/"kUSBSerialNumberString"\s*=\s*"([^"]+)"/) || entry.match(/"USB Serial Number"\s*=\s*"([^"]+)"/);
+
+        if (vidMatch && pidMatch) {
+          const vidHex = parseInt(vidMatch[1]).toString(16).padStart(4, '0').toUpperCase();
+          const pidHex = parseInt(pidMatch[1]).toString(16).padStart(4, '0').toUpperCase();
+          const devName = prodMatch ? prodMatch[1] : rawName;
+          const phoneInfo = detectPhoneMode(vidHex, pidHex, devName);
+          const hwId = `USB\\VID_${vidHex}&PID_${pidHex}`;
+
+          list.push({
+            id: serialMatch ? serialMatch[1] : `${vidHex}:${pidHex}`,
+            name: devName,
+            deviceId: hwId,
+            className: phoneInfo.isPhone ? 'Mobile Device' : 'USB',
+            service: 'IOKit/AppleUSBHost',
+            manufacturer: vendMatch ? vendMatch[1] : 'Apple Inc.',
+            status: phoneInfo.isPhone ? `Active: ${phoneInfo.mode}` : 'Working OK',
+            errorCode: 0,
+            hasError: false,
+            isFallback: false,
+            isPhone: phoneInfo.isPhone,
+            flashingMode: phoneInfo.mode,
+            flashingConflict: '',
+            chipset: phoneInfo.isPhone ? phoneInfo.mode : 'Standard USB',
+            powerState: 'D0',
+            handshakeWindow: 'Standard',
+            recommendedAction: phoneInfo.isPhone ? `Phone Mode: ${phoneInfo.mode}` : '',
+            upperFilters: [],
+            lowerFilters: [],
+            isPresent: true,
+            category: phoneInfo.category,
+            hardwareIds: [hwId],
+            compatibleIds: [],
+            primaryHwId: hwId,
+            serialNumber: serialMatch ? serialMatch[1] : ''
+          });
+        }
+      }
     }
-    callback(list);
+
+    if (list.length > 0) {
+      return callback(list);
+    }
+
+    // Fallback: system_profiler
+    exec('system_profiler SPUSBDataType SPPCIDataType -json', { maxBuffer: 10 * 1024 * 1024 }, (spErr, spStdout) => {
+      const fallbackList = [];
+      if (spStdout) {
+        try {
+          const json = JSON.parse(spStdout);
+          const parseNode = (node, cls) => {
+            if (!node) return;
+            if (Array.isArray(node)) return node.forEach(n => parseNode(n, cls));
+            if (node._name) {
+              fallbackList.push({
+                id: node.serial_num || node._name,
+                name: node._name,
+                deviceId: node._name,
+                className: cls,
+                service: 'IOKit',
+                status: 'Working OK',
+                errorCode: 0,
+                hasError: false,
+                isFallback: false,
+                isPhone: false,
+                flashingMode: 'None',
+                isPresent: true,
+                category: 'working',
+                hardwareIds: [node.vendor_id ? `VID_${node.vendor_id}` : node._name],
+                compatibleIds: [],
+                primaryHwId: node._name
+              });
+            }
+            if (node._items) parseNode(node._items, cls);
+          };
+          if (json.SPUSBDataType) parseNode(json.SPUSBDataType, 'USB');
+          if (json.SPPCIDataType) parseNode(json.SPPCIDataType, 'PCI');
+        } catch (e) {}
+      }
+      callback(fallbackList);
+    });
   });
 }
 
@@ -369,6 +462,13 @@ const server = http.createServer((req, res) => {
 
   // --- API Routes ---
   if (pathname === '/api/system') {
+    let sysModel = `${os.type()} ${os.arch()}`;
+    if (PLATFORM === 'darwin') {
+      try {
+        sysModel = execSync('sysctl -n hw.model', { encoding: 'utf8' }).trim();
+      } catch (e) {}
+    }
+
     res.writeHead(200, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({
       platform: PLATFORM,
@@ -378,7 +478,7 @@ const server = http.createServer((req, res) => {
       osRelease: os.release(),
       totalMemGB: (os.totalmem() / 1024 / 1024 / 1024).toFixed(1),
       freeMemGB: (os.freemem() / 1024 / 1024 / 1024).toFixed(1),
-      model: 'Apple Inc. MacBookPro16,1',
+      model: sysModel,
       googleConnected: true,
       lastScanTime: lastScanTime
     }));

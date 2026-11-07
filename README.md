@@ -1,8 +1,14 @@
 # OmniDriver 🚀
 
+[![OmniDriver CI](https://github.com/Bboy9090/omnidriver/actions/workflows/ci.yml/badge.svg)](https://github.com/Bboy9090/omnidriver/actions)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
+[![Platforms: Windows | macOS | Linux](https://img.shields.io/badge/Platforms-Windows%20%7C%20macOS%20%7C%20Linux-brightgreen.svg)]()
+[![Node: >=18](https://img.shields.io/badge/Node.js-%3E%3D18.x-green.svg)]()
+[![.NET: 4.7.2+](https://img.shields.io/badge/.NET-Framework%204.7.2%2B-purple.svg)]()
+
 **Cross-Platform Precision Driver Discovery, Heuristic Miracle Matcher, and Hardware Telemetry Suite**
 
-OmniDriver is an open-source hardware diagnostics and driver management toolkit built for engineers, system administrators, and mobile hardware repair technicians. It bridges the gap between low-level hardware discovery and driver matching across **Windows**, **macOS**, and **Linux**.
+OmniDriver is an open-source hardware diagnostics, forensic auditing, and driver management toolkit built for engineers, system administrators, and mobile hardware repair technicians. It bridges the gap between low-level hardware discovery and driver matching across **Windows**, **macOS**, and **Linux**.
 
 ---
 
@@ -18,12 +24,12 @@ OmniDriver is an open-source hardware diagnostics and driver management toolkit 
     - `[90-95% CORE]`: Vendor ID + Product ID + Interface match.
     - `[75-80% COMPATIBLE]`: Compatible class specification match.
     - `[60-70% HEURISTIC]`: Fallback matching based on vendor family and device class descriptors.
-- **Boot Camp & Mac Hardware Restoration**:
+- **MacBook Pro Boot Camp Specialization**:
   - Specialized diagnostic and recovery workflows for Apple hardware running Windows Boot Camp.
   - One-click restoration of MacBook Pro Precision Touchpad scrolling (`AmtPtpDevice.inf`) after corruption by mobile helper suites.
 - **Mobile Flashing & Technician Mode**:
-  - Real-time detection and driver conflict resolution for phone repair modes:
-    - **Apple**: DFU, Recovery, Normal Mode
+  - Real-time detection and driver conflict resolution for phone repair modes across Windows and macOS:
+    - **Apple**: DFU, Recovery Mode, Normal Mode (iOS Active)
     - **Android**: ADB, Fastboot, FastbootD
     - **Qualcomm**: Emergency Download (EDL 9008)
     - **MediaTek**: MTK Preloader, BootROM (BROM)
@@ -33,10 +39,62 @@ OmniDriver is an open-source hardware diagnostics and driver management toolkit 
 
 ---
 
+## 🏗 System Architecture
+
+```mermaid
+flowchart TD
+    subgraph Clients["Clients"]
+        W["Windows Desktop Client (C# .NET WinForms)"]
+        B["Browser Dashboard (HTML5 / Vanilla JS)"]
+    end
+
+    subgraph CoreEngine["OmniDriver Core Engine"]
+        S["Server / API Layer (Node.js)"]
+        M["Miracle Matcher Algorithm"]
+        T["Phone Mode Classifier (EDL, DFU, Fastboot, MTK)"]
+    end
+
+    subgraph OSAdapters["OS Hardware Adapters"]
+        WIN["Windows: SetupAPI & PnP Registry"]
+        MAC["macOS: IOKit & ioreg / system_profiler"]
+        LIN["Linux: lspci & lsusb"]
+    end
+
+    W --> WIN
+    B --> S
+    S --> M
+    S --> T
+    S --> WIN
+    S --> MAC
+    S --> LIN
+```
+
+---
+
+## 📱 Mobile Diagnostic Matrix
+
+OmniDriver automatically parses USB descriptors to identify mobile devices in service states:
+
+| Platform / SoC | Mode | VID | PID | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| **Apple iOS** | Recovery Mode | `0x05AC` | `0x1281` | Recovery bootloader active for restore/DFU entry |
+| **Apple iOS** | DFU Mode | `0x05AC` | `0x1227` | Direct Firmware Upgrade (low-level bootrom) |
+| **Google / Android** | Fastboot | `0x18D1` | `0xD00D` | Android bootloader flashing mode |
+| **Google / Android** | ADB Interface | `0x18D1` | `0x4EE7` | Android Debug Bridge daemon active |
+| **Qualcomm** | EDL Mode | `0x05C6` | `0x9008` | Emergency Download mode (Firehose programmer) |
+| **MediaTek** | Preloader / BROM | `0x0E8D` | `0x0003` | MTK USB VCOM port for SP Flash Tool / bypass |
+| **Samsung** | Download / Odin | `0x04E8` | `0x685D` | Samsung Odin protocol download mode |
+
+---
+
 ## 📂 Repository Architecture
 
 ```text
 omnidriver/
+├── .github/
+│   └── workflows/
+│       ├── ci.yml                # Multi-OS test matrix & Windows MSBuild compiler
+│       └── release.yml           # Automated release packaging on v* tags
 ├── apps/
 │   ├── windows-desktop/          # C# .NET Windows Forms native application
 │   │   ├── DeviceScanner.cs      # SetupAPI & PnP device enumeration
@@ -44,16 +102,18 @@ omnidriver/
 │   │   ├── MatchingEngine.cs     # HWID heuristic matching
 │   │   ├── SmartPhoneGuardian.cs # Mobile device flashing mode detector
 │   │   ├── MainForm.cs           # Main GUI application
+│   │   ├── OmniDriver.csproj     # MSBuild project definition
 │   │   └── amtptp/               # Precision Touchpad driver package
 │   │
 │   └── crossplatform-web/        # Zero-dependency Node.js web dashboard
-│       ├── server.js             # HTTP/REST API & multi-platform scanner
+│       ├── server.js             # HTTP/REST API & ioreg/PnP hardware scanner
+│       ├── test.js               # Cross-platform unit tests
 │       ├── scan_devices.ps1      # PowerShell device telemetry script
 │       ├── public/               # Frontend UI (HTML5, CSS3, Vanilla JS)
 │       ├── start_macos.sh        # macOS one-click launcher
 │       └── start_linux.sh        # Linux launcher
 │
-├── docs/                         # Detailed guides and forensic notes
+├── docs/                         # Forensic guides & trackpad recovery notes
 │   └── TRACKPAD_AND_BOOTCAMP.md  # Boot Camp trackpad driver recovery documentation
 ├── .gitignore
 ├── LICENSE
@@ -82,7 +142,7 @@ node server.js
 
 Then open your browser to **`http://localhost:54321`**.
 
-On macOS, the scanner uses native `system_profiler` and IOKit queries to enumerate USB and PCI peripherals.
+On macOS, the scanner leverages native `ioreg` queries for instantaneous USB peripheral discovery, including live connected iPhones, iPads, and mobile diagnostic modes.
 
 ---
 
@@ -91,31 +151,30 @@ On macOS, the scanner uses native `system_profiler` and IOKit queries to enumera
 The Windows Desktop client provides direct access to Windows SetupAPI, driver staging, and INF registration:
 
 1. Open `apps/windows-desktop` on Windows.
-2. Compile with MSBuild / .NET Framework (`csc.exe` or Visual Studio):
+2. Compile with MSBuild / .NET Framework:
    ```cmd
-   csc /target:winexe /out:OmniDriver.exe /win32icon:omnidriver.ico *.cs
+   csc /target:winexe /out:OmniDriver.exe /win32icon:omnidriver.ico /win32manifest:app.manifest /r:System.Windows.Forms.dll,System.Drawing.dll,System.Management.dll *.cs
    ```
 3. Run `OmniDriver.exe` as Administrator to enable PnP driver staging and trackpad repair.
 
 ---
 
-## 📖 Boot Camp MacBook Trackpad Recovery
+## 🧪 Running Tests
+
+To execute the unit test suite locally:
+
+```bash
+cd apps/crossplatform-web
+npm test
+```
+
+---
+
+## 📖 Boot Camp Trackpad Recovery
 
 If you are dual-booting Windows on an Intel MacBook Pro and lost two-finger scrolling or pinch-to-zoom after running third-party driver or mobile tools:
 1. Refer to [docs/TRACKPAD_AND_BOOTCAMP.md](docs/TRACKPAD_AND_BOOTCAMP.md) for root-cause analysis.
 2. Use the built-in **AmtPtpDevice** installer in OmniDriver to rebind `VID_05AC&PID_0340&MI_02` to the Microsoft-signed Precision Touchpad driver.
-
----
-
-## 🛠 Contributing & Development
-
-Contributions to hardware definitions, driver heuristics, and platform scanners are welcome!
-
-1. Fork the repository.
-2. Create your feature branch (`git checkout -b feature/new-scanner`).
-3. Commit your changes (`git commit -m 'Add support for additional USB controllers'`).
-4. Push to the branch (`git push origin feature/new-scanner`).
-5. Open a Pull Request.
 
 ---
 

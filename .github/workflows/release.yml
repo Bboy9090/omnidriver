@@ -1,0 +1,57 @@
+name: Build & Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-release:
+    name: Build & Package Release
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Compile Windows Executables
+        working-directory: apps/windows-desktop
+        run: |
+          csc /target:winexe /out:OmniDriver.exe /win32icon:omnidriver.ico /win32manifest:app.manifest /r:System.Windows.Forms.dll,System.Drawing.dll,System.Management.dll *.cs
+          csc /target:winexe /out:OmniDriver_Technician_Pro.exe /win32icon:omnidriver.ico /win32manifest:app_pro.manifest /r:System.Windows.Forms.dll,System.Drawing.dll,System.Management.dll *.cs
+
+      - name: Package Windows Release ZIP
+        shell: pwsh
+        run: |
+          $ver = "${{ github.ref_name }}"
+          if (-not $ver) { $ver = "v2.0.0" }
+          $zipName = "OmniDriver-Windows-$ver.zip"
+          Compress-Archive -Path apps/windows-desktop/OmniDriver.exe, apps/windows-desktop/OmniDriver_Technician_Pro.exe, apps/windows-desktop/amtptp, docs/TRACKPAD_AND_BOOTCAMP.md -DestinationPath $zipName
+          Write-Output "Created $zipName"
+
+      - name: Package Cross-Platform Web ZIP
+        shell: pwsh
+        run: |
+          $ver = "${{ github.ref_name }}"
+          if (-not $ver) { $ver = "v2.0.0" }
+          $zipName = "OmniDriver-CrossPlatform-Web-$ver.zip"
+          Compress-Archive -Path apps/crossplatform-web/* -DestinationPath $zipName
+          Write-Output "Created $zipName"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/')
+        with:
+          files: |
+            OmniDriver-Windows-*.zip
+            OmniDriver-CrossPlatform-Web-*.zip
+          draft: false
+          prerelease: false
+          generate_release_notes: true

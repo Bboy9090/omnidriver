@@ -1,0 +1,54 @@
+name: OmniDriver CI
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+jobs:
+  test-crossplatform-web:
+    name: Test Web Engine (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ ubuntu-latest, macos-latest, windows-latest ]
+        node-version: [ 18.x, 20.x, 22.x ]
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+
+      - name: Run Test Suite
+        working-directory: apps/crossplatform-web
+        run: |
+          npm test
+
+  build-windows-desktop:
+    name: Build Windows Desktop Client
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Compile Windows Native App
+        working-directory: apps/windows-desktop
+        run: |
+          csc /target:winexe /out:OmniDriver.exe /win32icon:omnidriver.ico /win32manifest:app.manifest /r:System.Windows.Forms.dll,System.Drawing.dll,System.Management.dll *.cs
+          dir OmniDriver.exe
+
+      - name: Upload Windows Executable Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OmniDriver-Windows-Build
+          path: apps/windows-desktop/OmniDriver.exe
