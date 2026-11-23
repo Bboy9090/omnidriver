@@ -37,6 +37,30 @@ function resolveSafePublicPath(publicDir, reqPathname) {
   if (candidate !== root && !candidate.startsWith(root + path.sep)) {
     return null;
   }
+
+  // Lexical containment does not stop /public/link -> /outside/secret.
+  // Reject symbolic links in every existing path component; retain the
+  // usual 404 behavior for genuinely nonexistent public files.
+  try {
+    let cursor = root;
+    const rootStat = fs.lstatSync(root);
+    if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) return null;
+    const components = path.relative(root, candidate).split(path.sep).filter(Boolean);
+    for (const component of components) {
+      cursor = path.join(cursor, component);
+      let stat;
+      try {
+        stat = fs.lstatSync(cursor);
+      } catch (err) {
+        if (err.code === 'ENOENT') return candidate;
+        return null;
+      }
+      if (stat.isSymbolicLink()) return null;
+    }
+  } catch (err) {
+    if (err.code === 'ENOENT') return candidate;
+    return null;
+  }
   return candidate;
 }
 
