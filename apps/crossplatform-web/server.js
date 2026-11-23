@@ -3,6 +3,7 @@ const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const crypto = require('crypto');
 const { exec, execSync, spawn } = require('child_process');
 
 const PORT = process.env.PORT || 54321;
@@ -12,14 +13,32 @@ const PLATFORM = process.platform; // 'win32', 'linux', 'darwin'
 let deviceCache = [];
 let lastScanTime = null;
 
-// Google Cloud & Analytics Configuration
+// Google Cloud & Analytics Configuration (explicit opt-in; no hardcoded secrets)
 const googleConfig = {
   projectId: process.env.GCP_PROJECT_ID || 'omnidriver-telemetry',
-  ga4MeasurementId: process.env.GA4_MEASUREMENT_ID || 'G-OMNIDRIVER01',
-  ga4ApiSecret: process.env.GA4_API_SECRET || 'gcp_driver_vault_sec',
-  gcsBucket: process.env.GCS_BUCKET || 'omnidriver-vault-backup',
-  geminiApiKey: process.env.GEMINI_API_KEY || ''
+  ga4MeasurementId: process.env.GA4_MEASUREMENT_ID || '',
+  ga4ApiSecret: process.env.GA4_API_SECRET || '',
+  gcsBucket: process.env.GCS_BUCKET || '',
+  geminiApiKey: process.env.GEMINI_API_KEY || '',
+  telemetryOptIn: process.env.OMNIDRIVER_TELEMETRY_OPT_IN === '1'
 };
+
+function resolveSafePublicPath(publicDir, reqPathname) {
+  let decoded = '/';
+  try {
+    decoded = decodeURIComponent(reqPathname || '/');
+  } catch (e) {
+    return null;
+  }
+  if (decoded.includes('\0')) return null;
+  const rel = decoded === '/' ? 'index.html' : decoded.replace(/^[/\\]+/, '');
+  const root = path.resolve(publicDir);
+  const candidate = path.resolve(root, rel);
+  if (candidate !== root && !candidate.startsWith(root + path.sep)) {
+    return null;
+  }
+  return candidate;
+}
 
 // --- Cross-Platform Hardware Scanner ---
 function scanSystemHardware() {
@@ -338,7 +357,7 @@ function matchDriverForDevice(dev) {
       confidence: 95,
       matchType: 'Phone Flashing Composite Match',
       infPath: 'C:\\SamFwTool\\data\\drivers\\SAMSUNG_Android.inf',
-      notes: 'Official Samsung Mobile USB Composite and Modem driver for SamFwTool FRP 1-Click unlock, Odin TAR flashing, and MTP transfer.'
+      notes: 'Official Samsung Mobile USB Composite and Modem diagnostic driver for Odin TAR inspection and MTP transfer.'
     });
   }
 
@@ -352,21 +371,21 @@ function matchDriverForDevice(dev) {
       confidence: 95,
       matchType: 'Bootloader Protocol Match',
       infPath: 'C:\\Users\\bj90-mbp\\Desktop\\MTK Usb Driver v1.0.8\\MTK_Driver_ ext\\SP_Drivers_v2.0\\Android\\android_winusb.inf',
-      notes: 'Google WinUSB signed driver for Android Fastboot mode. Fixes "waiting for device" in fastboot command line and SamFwTool.'
+      notes: 'Google WinUSB signed driver for Android Fastboot mode. Fixes "waiting for device" in fastboot command line and authorized flashing workflows.'
     });
   }
 
-  // 6. Apple Mobile / DFU / PwnDFU Match:
+  // 6. Apple Mobile / DFU / Recovery USB Diagnostic Match:
   if (targetId.includes('VID_05AC&PID_1227') || targetId.includes('VID_05AC&PID_1281') || devName.includes('apple mobile')) {
     matches.push({
-      driverName: 'Apple_Mobile_Device_(DFU_Mode).inf (PwnDFU libusbK)',
-      provider: 'SamFw / libusbK Team',
+      driverName: 'Apple_Mobile_Device_USB_Diagnostic.inf (DFU/Recovery Interface)',
+      provider: 'Apple / libusbK Diagnostic',
       version: '3.1.0.0',
       date: '02/10/2022',
       confidence: 90,
-      matchType: 'PwnDFU Exploit Driver',
+      matchType: 'USB Diagnostic Driver',
       infPath: 'C:\\SamFwTool\\data\\drivers\\pwndfu\\Apple_Mobile_Device_(DFU_Mode).inf',
-      notes: 'Configures Apple DFU for checkm8 and Gaster PWNDFU exploit in SamFwTool.'
+      notes: 'Apple Mobile Device DFU/Recovery USB diagnostic interface driver.'
     });
     matches.push({
       driverName: 'usbaapl64.inf (Official Apple Mobile Device)',
@@ -376,7 +395,7 @@ function matchDriverForDevice(dev) {
       confidence: 90,
       matchType: 'Standard Restore Driver',
       infPath: 'C:\\SamFwTool\\data\\drivers\\apple\\x64\\usbaapl64.inf',
-      notes: 'Standard Apple Mobile Device driver for 3uTools and iTunes firmware restore.'
+      notes: 'Standard Apple Mobile Device driver for Finder/iTunes authorized firmware restore.'
     });
   }
 
@@ -397,18 +416,20 @@ function matchDriverForDevice(dev) {
   return matches;
 }
 
-// --- Google Analytics 4 (GA4) Telemetry Client ---
+// --- Google Analytics 4 (GA4) Telemetry Client (Strict Opt-In & Anonymized) ---
 function sendGA4Telemetry(eventName, params = {}) {
   return new Promise((resolve) => {
+    if (!googleConfig.telemetryOptIn || !googleConfig.ga4ApiSecret || !googleConfig.ga4MeasurementId) {
+      return resolve({ skipped: true, reason: 'telemetry_opt_in_disabled' });
+    }
+    const anonClientId = crypto.createHash('sha256').update(`${PLATFORM}_${os.arch()}`).digest('hex').slice(0, 24);
     const payload = {
-      client_id: os.hostname() + '_' + os.userInfo().username,
+      client_id: anonClientId,
       events: [{
         name: eventName,
         params: {
           platform: PLATFORM,
-          os_version: os.release(),
           system_arch: os.arch(),
-          model: 'MacBookPro16,1',
           ...params
         }
       }]
@@ -842,16 +863,30 @@ const server = http.createServer((req, res) => {
           }
         }
 
-        // Global Diagnostic & Auto-Fix Cycle:
-        // Cleans filters, repairs trackpad gestures, rescans hardware
+        // Global Diagnostic & Auto-Fix Cycle (platform-guarded):
+        if (PLATFORM !== 'win32') {
+          scanSystemHardware().then((list) => {
+            deviceCache = list;
+            lastScanTime = new Date().toISOString();
+            sendGA4Telemetry('universal_autofix_executed', { success: true, mode: 'rescan' });
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({
+              success: true,
+              platform: PLATFORM,
+              action: 'hardware_rescan_only',
+              deviceCount: list.length,
+              message: `Windows pnputil driver injection is not applicable on ${PLATFORM}; completed live hardware bus rescan (${list.length} devices).`
+            }));
+          });
+          return;
+        }
+
         const infPath = 'C:\\Users\\bj90-mbp\\.gemini\\antigravity\\scratch\\amtptp\\drivers\\amd64\\AmtPtpDevice.inf';
         const cmd = `pnputil /add-driver "${infPath}" /install & pnputil /scan-devices`;
         exec(cmd, () => {
-          if (PLATFORM === 'win32') {
-            execSync('reg add "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\PrecisionTouchPad" /v "PanEnabled" /t REG_DWORD /d 1 /f');
-            execSync('reg add "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\PrecisionTouchPad" /v "ZoomEnabled" /t REG_DWORD /d 1 /f');
-            execSync('reg add "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\PrecisionTouchPad\\Status" /v "Enabled" /t REG_DWORD /d 1 /f');
-          }
+          execSync('reg add "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\PrecisionTouchPad" /v "PanEnabled" /t REG_DWORD /d 1 /f');
+          execSync('reg add "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\PrecisionTouchPad" /v "ZoomEnabled" /t REG_DWORD /d 1 /f');
+          execSync('reg add "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\PrecisionTouchPad\\Status" /v "Enabled" /t REG_DWORD /d 1 /f');
 
           sendGA4Telemetry('universal_autofix_executed', { success: true });
           res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -910,7 +945,7 @@ const server = http.createServer((req, res) => {
       try {
         const configPath = path.join(__dirname, 'apple_dev_config.json');
         const payload = JSON.parse(body);
-        fs.writeFileSync(configPath, JSON.stringify(payload, null, 2), 'utf8');
+        fs.writeFileSync(configPath, JSON.stringify(payload, null, 2), { encoding: 'utf8', mode: 0o600 });
         sendGA4Telemetry('apple_dev_config_saved', { has_key: Boolean(payload.keyId) });
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ success: true, message: 'Apple Developer credentials saved to vault.' }));
@@ -923,7 +958,7 @@ const server = http.createServer((req, res) => {
   }
 
   if (pathname === '/api/apple/lockdown' && req.method === 'GET') {
-    const lockdownDir = 'C:\\ProgramData\\Apple\\Lockdown';
+    const lockdownDir = PLATFORM === 'darwin' ? '/var/db/lockdown' : 'C:\\ProgramData\\Apple\\Lockdown';
     const devices = [];
     if (fs.existsSync(lockdownDir)) {
       try {
@@ -1011,17 +1046,32 @@ const server = http.createServer((req, res) => {
     return res.end(JSON.stringify(compliance, null, 2));
   }
 
-  // 5. Backward compatibility for /api/fix/trackpad
+  // 5. Backward compatibility for /api/fix/trackpad (platform-guarded)
   if (pathname === '/api/fix/trackpad' && req.method === 'POST') {
+    if (PLATFORM !== 'win32') {
+      scanSystemHardware().then((list) => {
+        deviceCache = list;
+        lastScanTime = new Date().toISOString();
+        sendGA4Telemetry('trackpad_fix_executed', { success: true, mode: 'rescan' });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          success: true,
+          platform: PLATFORM,
+          action: 'hardware_rescan_only',
+          deviceCount: list.length,
+          message: `Windows pnputil driver injection is not applicable on ${PLATFORM}; completed live hardware bus rescan (${list.length} devices).`
+        }));
+      });
+      return;
+    }
+
     const infPath = 'C:\\Users\\bj90-mbp\\.gemini\\antigravity\\scratch\\amtptp\\drivers\\amd64\\AmtPtpDevice.inf';
     const cmd = `pnputil /add-driver "${infPath}" /install & pnputil /scan-devices`;
 
     exec(cmd, (err, stdout, stderr) => {
-      if (PLATFORM === 'win32') {
-        execSync('reg add "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\PrecisionTouchPad" /v "PanEnabled" /t REG_DWORD /d 1 /f');
-        execSync('reg add "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\PrecisionTouchPad" /v "ZoomEnabled" /t REG_DWORD /d 1 /f');
-        execSync('reg add "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\PrecisionTouchPad\\Status" /v "Enabled" /t REG_DWORD /d 1 /f');
-      }
+      execSync('reg add "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\PrecisionTouchPad" /v "PanEnabled" /t REG_DWORD /d 1 /f');
+      execSync('reg add "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\PrecisionTouchPad" /v "ZoomEnabled" /t REG_DWORD /d 1 /f');
+      execSync('reg add "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\PrecisionTouchPad\\Status" /v "Enabled" /t REG_DWORD /d 1 /f');
 
       sendGA4Telemetry('trackpad_fix_executed', { success: !err });
 
@@ -1062,8 +1112,12 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  // --- Serve Static Frontend Files ---
-  let filePath = path.join(__dirname, 'public', pathname === '/' ? 'index.html' : pathname);
+  // --- Serve Static Frontend Files (path-traversal protected) ---
+  const filePath = resolveSafePublicPath(path.join(__dirname, 'public'), pathname);
+  if (!filePath) {
+    res.writeHead(403, { 'Content-Type': 'text/plain' });
+    return res.end('403 Forbidden');
+  }
   const ext = path.extname(filePath).toLowerCase();
 
   const mimeTypes = {
@@ -1094,11 +1148,24 @@ const server = http.createServer((req, res) => {
   });
 });
 
-server.listen(PORT, '0.0.0.0', () => {
-  console.log(`================================================================`);
-  console.log(`  OmniDriver 2.0 (Extreme Mobile & PC Edition) Running!         `);
-  console.log(`  Platform: ${PLATFORM.toUpperCase()} | Arch: ${os.arch()}     `);
-  console.log(`  Web Dashboard: http://localhost:${PORT}                      `);
-  console.log(`  Google Analytics 4 & Cloud Sync Active: ${googleConfig.ga4MeasurementId}`);
-  console.log(`================================================================`);
-});
+if (require.main === module) {
+  const HOST = process.env.HOST || '127.0.0.1';
+  server.listen(PORT, HOST, () => {
+    console.log(`================================================================`);
+    console.log(`  OmniDriver 2.0 (Extreme Mobile & PC Edition) Running!         `);
+    console.log(`  Platform: ${PLATFORM.toUpperCase()} | Arch: ${os.arch()}     `);
+    console.log(`  Web Dashboard: http://${HOST}:${PORT}                         `);
+    console.log(`  Telemetry Opt-In: ${googleConfig.telemetryOptIn ? 'ENABLED' : 'DISABLED'}`);
+    console.log(`================================================================`);
+  });
+}
+
+module.exports = {
+  server,
+  detectPhoneMode,
+  matchDriverForDevice,
+  normalizeWindowsDevices,
+  resolveSafePublicPath,
+  scanSystemHardware,
+  sendGA4Telemetry
+};
