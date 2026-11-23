@@ -12,6 +12,8 @@ const { execFileSync } = require('child_process');
 const {
   server,
   detectPhoneMode,
+  isAllowedLoopbackHost,
+  isAllowedLoopbackOrigin,
   isValidDeviceId,
   matchDriverForDevice,
   readStaticPublicFile,
@@ -185,7 +187,42 @@ async function main() {
     const directDenied = readStaticPublicFile(realPublicDir, '/__test_secret.pem');
     assert.strictEqual(directDenied.status, 403);
 
-    console.log(`  ✓ Live HTTP server (127.0.0.1:${port}) passed 11 endpoint/static/security checks.`);
+    // 7. NextWave 7.0 Localhost DNS Rebinding, CSRF Origin & CSP/HEAD hardening
+    assert.strictEqual(isAllowedLoopbackHost(`127.0.0.1:${port}`), true);
+    assert.strictEqual(isAllowedLoopbackHost('evil.example:54321'), false);
+    assert.strictEqual(isAllowedLoopbackOrigin(`http://127.0.0.1:${port}`), true);
+    assert.strictEqual(isAllowedLoopbackOrigin('https://attacker.example'), false);
+
+    assert.ok((rootRes.headers['content-security-policy'] || '').includes("frame-ancestors 'none'"));
+
+    const headRes = await httpRequest(port, '/', { method: 'HEAD' });
+    assert.strictEqual(headRes.status, 200);
+    assert.ok(Number(headRes.headers['content-length']) > 0);
+    assert.strictEqual(headRes.body.length, 0);
+
+    const dnsRebindRes = await httpRequest(port, '/api/system', {
+      headers: { Host: 'evil.example:54321' }
+    });
+    assert.strictEqual(dnsRebindRes.status, 403, 'DNS rebinding Host header must be rejected');
+
+    const csrfRes = await httpRequest(port, '/api/fix/smart', {
+      method: 'POST',
+      headers: { Origin: 'https://attacker.example', 'Content-Type': 'application/json' },
+      body: '{}'
+    });
+    assert.strictEqual(csrfRes.status, 403, 'Cross-origin POST CSRF attempt must be rejected');
+
+    const validSameOriginRes = await httpRequest(port, '/api/fix/smart', {
+      method: 'POST',
+      headers: { Origin: `http://127.0.0.1:${port}`, 'Content-Type': 'application/json' },
+      body: '{}'
+    });
+    assert.strictEqual(validSameOriginRes.status, 200);
+    assert.strictEqual(validSameOriginRes.headers['access-control-allow-origin'], `http://127.0.0.1:${port}`);
+    const fixJson = JSON.parse(validSameOriginRes.body);
+    assert.strictEqual(fixJson.success, true);
+
+    console.log(`  ✓ Live HTTP server (127.0.0.1:${port}) passed 16 endpoint/static/CSRF/CSP security checks.`);
   } finally {
     try { fs.unlinkSync(tempSymlinkPath); } catch (e) {}
     try { fs.unlinkSync(tempDisallowedPath); } catch (e) {}

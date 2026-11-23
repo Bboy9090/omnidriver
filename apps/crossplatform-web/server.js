@@ -22,6 +22,37 @@ const ALLOWED_STATIC_MIME_TYPES = {
   '.svg': 'image/svg+xml'
 };
 
+const HTML_CSP_POLICY = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data:",
+  "connect-src 'self'",
+  "frame-ancestors 'none'",
+  "base-uri 'self'"
+].join('; ');
+
+function isAllowedLoopbackHost(hostHeader) {
+  const candidate = (hostHeader || '127.0.0.1').trim();
+  try {
+    const parsed = new URL(`http://${candidate}`);
+    return parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost' || parsed.hostname === '[::1]';
+  } catch (e) {
+    return false;
+  }
+}
+
+function isAllowedLoopbackOrigin(originHeader) {
+  if (!originHeader || typeof originHeader !== 'string') return false;
+  try {
+    const parsed = new URL(originHeader.trim());
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    return parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost' || parsed.hostname === '[::1]';
+  } catch (e) {
+    return false;
+  }
+}
+
 function setDefensiveHeaders(res, isApi = false) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
@@ -48,25 +79,35 @@ function isValidDeviceId(deviceId) {
 
 function readJsonBody(req, res, onParsed, options = {}) {
   const maxBytes = options.maxBytes || MAX_JSON_BODY_BYTES;
+  const hardDropBytes = maxBytes * 64; // Cut off extreme multi-MB floods immediately
   const allowEmpty = Boolean(options.allowEmpty);
   const chunks = [];
   let totalBytes = 0;
-  let aborted = false;
+  let tooLarge = false;
+  let destroyed = false;
 
   req.on('data', (chunk) => {
-    if (aborted) return;
+    if (destroyed) return;
     totalBytes += chunk.length;
     if (totalBytes > maxBytes) {
-      aborted = true;
-      sendJson(res, 413, { error: 'Payload too large' });
-      req.destroy();
+      tooLarge = true;
+      chunks.length = 0;
+      if (totalBytes > hardDropBytes) {
+        destroyed = true;
+        res.setHeader('Connection', 'close');
+        sendJson(res, 413, { error: 'Payload too large' });
+        req.destroy();
+      }
       return;
     }
     chunks.push(chunk);
   });
 
   req.on('end', () => {
-    if (aborted) return;
+    if (destroyed) return;
+    if (tooLarge) {
+      return sendJson(res, 413, { error: 'Payload too large' });
+    }
     const raw = Buffer.concat(chunks).toString('utf8');
     if (!raw.trim()) {
       if (allowEmpty) return onParsed({});
@@ -664,6 +705,10 @@ function findAdbExecutable() {
 
 // --- HTTP Request Handler ---
 const server = http.createServer((req, res) => {
+  if (!isAllowedLoopbackHost(req.headers.host)) {
+    return sendJson(res, 403, { error: 'Forbidden host header' });
+  }
+
   let pathname;
   try {
     const hostHeader = req.headers.host || '127.0.0.1';
@@ -675,10 +720,17 @@ const server = http.createServer((req, res) => {
 
   setDefensiveHeaders(res, pathname.startsWith('/api/'));
 
-  // CORS Headers
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  // Strict Loopback-Only CORS & CSRF Origin Check
+  const reqOrigin = req.headers.origin;
+  if (reqOrigin) {
+    if (!isAllowedLoopbackOrigin(reqOrigin)) {
+      return sendJson(res, 403, { error: 'Cross-origin request forbidden' });
+    }
+    res.setHeader('Access-Control-Allow-Origin', reqOrigin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, HEAD, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  }
 
   if (req.method === 'OPTIONS') {
     res.writeHead(204);
@@ -1291,10 +1343,17 @@ const server = http.createServer((req, res) => {
   const staticRes = readStaticPublicFile(path.join(__dirname, 'public'), pathname);
   if (staticRes.status !== 200) {
     res.writeHead(staticRes.status, { 'Content-Type': 'text/plain; charset=utf-8' });
-    return res.end(staticRes.error);
+    return res.end(req.method === 'HEAD' ? undefined : staticRes.error);
   }
-  res.writeHead(200, { 'Content-Type': staticRes.contentType });
-  return res.end(staticRes.content);
+  const staticHeaders = {
+    'Content-Type': staticRes.contentType,
+    'Content-Length': staticRes.content.length
+  };
+  if (staticRes.contentType.startsWith('text/html')) {
+    staticHeaders['Content-Security-Policy'] = HTML_CSP_POLICY;
+  }
+  res.writeHead(200, staticHeaders);
+  return res.end(req.method === 'HEAD' ? undefined : staticRes.content);
 });
 
 if (require.main === module) {
@@ -1312,6 +1371,8 @@ if (require.main === module) {
 module.exports = {
   server,
   detectPhoneMode,
+  isAllowedLoopbackHost,
+  isAllowedLoopbackOrigin,
   isValidDeviceId,
   matchDriverForDevice,
   normalizeWindowsDevices,
