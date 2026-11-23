@@ -4,10 +4,85 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
-const { exec, execSync, spawn } = require('child_process');
+const { exec, execFile, execSync, spawn } = require('child_process');
 
 const PORT = process.env.PORT || 54321;
 const PLATFORM = process.platform; // 'win32', 'linux', 'darwin'
+const MAX_JSON_BODY_BYTES = 64 * 1024; // 64 KB limit for API JSON payloads
+
+const ALLOWED_STATIC_MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.ico': 'image/x-icon',
+  '.svg': 'image/svg+xml'
+};
+
+function setDefensiveHeaders(res, isApi = false) {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  if (isApi) {
+    res.setHeader('Cache-Control', 'no-store');
+  }
+}
+
+function sendJson(res, statusCode, payload) {
+  setDefensiveHeaders(res, true);
+  res.writeHead(statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify(payload));
+}
+
+function isValidDeviceId(deviceId) {
+  return (
+    typeof deviceId === 'string' &&
+    deviceId.length > 0 &&
+    deviceId.length <= 200 &&
+    /^[A-Za-z0-9_\\&:.=\-\/ ]+$/.test(deviceId)
+  );
+}
+
+function readJsonBody(req, res, onParsed, options = {}) {
+  const maxBytes = options.maxBytes || MAX_JSON_BODY_BYTES;
+  const allowEmpty = Boolean(options.allowEmpty);
+  const chunks = [];
+  let totalBytes = 0;
+  let aborted = false;
+
+  req.on('data', (chunk) => {
+    if (aborted) return;
+    totalBytes += chunk.length;
+    if (totalBytes > maxBytes) {
+      aborted = true;
+      sendJson(res, 413, { error: 'Payload too large' });
+      req.destroy();
+      return;
+    }
+    chunks.push(chunk);
+  });
+
+  req.on('end', () => {
+    if (aborted) return;
+    const raw = Buffer.concat(chunks).toString('utf8');
+    if (!raw.trim()) {
+      if (allowEmpty) return onParsed({});
+      return sendJson(res, 400, { error: 'Request body required' });
+    }
+    try {
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return sendJson(res, 400, { error: 'JSON object payload required' });
+      }
+      return onParsed(parsed);
+    } catch (e) {
+      return sendJson(res, 400, { error: 'Invalid JSON payload' });
+    }
+  });
+}
 
 // In-Memory Storage
 let deviceCache = [];
@@ -62,6 +137,69 @@ function resolveSafePublicPath(publicDir, reqPathname) {
     return null;
   }
   return candidate;
+}
+
+/**
+ * Reads a public static asset with extension allowlisting, O_NOFOLLOW fd open,
+ * and fstat/lstat/realpath containment verification to mitigate TOCTOU symlink races.
+ */
+function readStaticPublicFile(publicDir, reqPathname) {
+  const filePath = resolveSafePublicPath(publicDir, reqPathname);
+  if (!filePath) {
+    return { status: 403, error: '403 Forbidden' };
+  }
+
+  const ext = path.extname(filePath).toLowerCase();
+  const contentType = ALLOWED_STATIC_MIME_TYPES[ext];
+  if (!contentType) {
+    return { status: 403, error: '403 Forbidden' };
+  }
+
+  let lstat;
+  try {
+    lstat = fs.lstatSync(filePath);
+  } catch (err) {
+    if (err.code === 'ENOENT') return { status: 404, error: '404 Not Found' };
+    return { status: 403, error: '403 Forbidden' };
+  }
+
+  if (lstat.isSymbolicLink() || !lstat.isFile()) {
+    return { status: 403, error: '403 Forbidden' };
+  }
+
+  const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
+  let fd = null;
+  try {
+    fd = fs.openSync(filePath, flags);
+    const fdStat = fs.fstatSync(fd);
+    if (!fdStat.isFile() || fdStat.dev !== lstat.dev || fdStat.ino !== lstat.ino) {
+      return { status: 403, error: '403 Forbidden' };
+    }
+    const realRoot = fs.realpathSync(publicDir);
+    const realTarget = fs.realpathSync(filePath);
+    if (realTarget !== realRoot && !realTarget.startsWith(realRoot + path.sep)) {
+      return { status: 403, error: '403 Forbidden' };
+    }
+
+    const buffer = Buffer.alloc(fdStat.size);
+    let offset = 0;
+    while (offset < fdStat.size) {
+      const bytesRead = fs.readSync(fd, buffer, offset, fdStat.size - offset, offset);
+      if (bytesRead <= 0) break;
+      offset += bytesRead;
+    }
+    return { status: 200, contentType, content: offset === fdStat.size ? buffer : buffer.subarray(0, offset) };
+  } catch (err) {
+    if (err.code === 'ENOENT') return { status: 404, error: '404 Not Found' };
+    if (err.code === 'ELOOP' || err.code === 'EACCES') return { status: 403, error: '403 Forbidden' };
+    return { status: 500, error: '500 Internal Server Error' };
+  } finally {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch (e) {}
+    }
+  }
 }
 
 // --- Cross-Platform Hardware Scanner ---
@@ -490,10 +628,52 @@ function runPowerShell(script) {
   });
 }
 
+function handleAdbReboot(res, modeArg, telemetryEvent, successMessage, failureMessage) {
+  const adb = findAdbExecutable();
+  execFile(adb, ['reboot', modeArg], { timeout: 10000 }, (err, stdout, stderr) => {
+    if (telemetryEvent) {
+      sendGA4Telemetry(telemetryEvent, { success: !err });
+    }
+    if (err) {
+      return sendJson(res, 200, {
+        success: false,
+        error: stderr || 'ADB command failed',
+        message: failureMessage
+      });
+    }
+    return sendJson(res, 200, {
+      success: true,
+      output: stdout || 'Reboot signal sent',
+      message: successMessage
+    });
+  });
+}
+
+// Helper to locate ADB
+function findAdbExecutable() {
+  const candidates = [
+    'C:\\SamFwTool\\data\\adb.exe',
+    'C:\\Users\\bj90-mbp\\AppData\\Local\\Android\\Sdk\\platform-tools\\adb.exe',
+    'adb'
+  ];
+  for (const c of candidates) {
+    if (fs.existsSync(c)) return c;
+  }
+  return 'adb';
+}
+
 // --- HTTP Request Handler ---
 const server = http.createServer((req, res) => {
-  const parsedUrl = new URL(req.url, `http://${req.headers.host}`);
-  const pathname = parsedUrl.pathname;
+  let pathname;
+  try {
+    const hostHeader = req.headers.host || '127.0.0.1';
+    const parsedUrl = new URL(req.url || '/', `http://${hostHeader}`);
+    pathname = parsedUrl.pathname;
+  } catch (e) {
+    return sendJson(res, 400, { error: 'Malformed request URL' });
+  }
+
+  setDefensiveHeaders(res, pathname.startsWith('/api/'));
 
   // CORS Headers
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -506,7 +686,7 @@ const server = http.createServer((req, res) => {
   }
 
   // --- API Routes ---
-  if (pathname === '/api/system') {
+  if (pathname === '/api/system' && req.method === 'GET') {
     let sysModel = `${os.type()} ${os.arch()}`;
     if (PLATFORM === 'darwin') {
       try {
@@ -514,22 +694,19 @@ const server = http.createServer((req, res) => {
       } catch (e) {}
     }
 
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    return res.end(JSON.stringify({
+    return sendJson(res, 200, {
       platform: PLATFORM,
-      hostname: os.hostname(),
-      username: os.userInfo().username,
       arch: os.arch(),
       osRelease: os.release(),
       totalMemGB: (os.totalmem() / 1024 / 1024 / 1024).toFixed(1),
       freeMemGB: (os.freemem() / 1024 / 1024 / 1024).toFixed(1),
       model: sysModel,
-      googleConnected: true,
+      googleConnected: Boolean(googleConfig.telemetryOptIn),
       lastScanTime: lastScanTime
-    }));
+    });
   }
 
-  if (pathname === '/api/devices') {
+  if (pathname === '/api/devices' && req.method === 'GET') {
     scanSystemHardware().then((devices) => {
       deviceCache = devices;
       lastScanTime = new Date().toISOString();
@@ -545,8 +722,7 @@ const server = http.createServer((req, res) => {
         phone_devices: phoneCount
       });
 
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({
+      sendJson(res, 200, {
         devices,
         summary: {
           total: devices.length,
@@ -556,7 +732,7 @@ const server = http.createServer((req, res) => {
           phone: phoneCount,
           hidden: devices.filter(d => !d.isPresent).length
         }
-      }));
+      });
     });
     return;
   }
@@ -565,6 +741,13 @@ const server = http.createServer((req, res) => {
 
   // 1. Purge Zombie USB Filters
   if (pathname === '/api/phone/purge-filters' && req.method === 'POST') {
+    if (PLATFORM !== 'win32') {
+      return sendJson(res, 200, {
+        success: false,
+        unsupportedOnPlatform: PLATFORM,
+        output: `Windows registry USB filter purge is only supported on win32 (current host: ${PLATFORM}).`
+      });
+    }
     const psScript = `
       $count = 0
       $usbKey = "HKLM:\\SYSTEM\\CurrentControlSet\\Enum\\USB"
@@ -593,165 +776,127 @@ const server = http.createServer((req, res) => {
 
     runPowerShell(psScript).then(result => {
       sendGA4Telemetry('zombie_filters_purged', { success: result.success });
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(result));
+      sendJson(res, 200, result);
     });
     return;
   }
 
   // 2. Route Flashing Mode Driver
   if (pathname === '/api/phone/route' && req.method === 'POST') {
-    let body = '';
-    req.on('data', chunk => body += chunk);
-    req.on('end', () => {
-      try {
-        const { mode } = JSON.parse(body);
-        let infPath = '';
+    readJsonBody(req, res, ({ mode }) => {
+      if (PLATFORM !== 'win32') {
+        return sendJson(res, 200, {
+          success: false,
+          mode: typeof mode === 'string' ? mode : 'unknown',
+          error: `Windows pnputil INF routing is not supported on ${PLATFORM}.`
+        });
+      }
 
-        if (mode === 'mtk') {
-          infPath = 'F:\\Compiled Driver Disc (Full)\\MTK\\Win6\\usb2ser_Vista64.inf';
-          if (!fs.existsSync(infPath)) infPath = 'C:\\Users\\bj90-mbp\\Desktop\\MTK Usb Driver v1.0.8\\MTK_Driver_ ext\\SP_Drivers_v2.0\\CDC\\cdc-acm.inf';
-        } else if (mode === 'qualcomm') {
-          infPath = 'F:\\Compiled Driver Disc (Full)\\UNL\\Qualcomm\\qcser.inf';
-        } else if (mode === 'samsung') {
-          infPath = 'C:\\SamFwTool\\data\\drivers\\SAMSUNG_Android.inf';
-        } else if (mode === 'fastboot') {
-          infPath = 'C:\\Users\\bj90-mbp\\Desktop\\MTK Usb Driver v1.0.8\\MTK_Driver_ ext\\SP_Drivers_v2.0\\Android\\android_winusb.inf';
-        } else if (mode === 'apple_pwndfu') {
-          infPath = 'C:\\SamFwTool\\data\\drivers\\pwndfu\\Apple_Mobile_Device_(DFU_Mode).inf';
-        } else if (mode === 'apple_normal') {
-          infPath = 'C:\\SamFwTool\\data\\drivers\\apple\\x64\\usbaapl64.inf';
-        }
+      let infPath = '';
+      if (mode === 'mtk') {
+        infPath = 'F:\\Compiled Driver Disc (Full)\\MTK\\Win6\\usb2ser_Vista64.inf';
+        if (!fs.existsSync(infPath)) infPath = 'C:\\Users\\bj90-mbp\\Desktop\\MTK Usb Driver v1.0.8\\MTK_Driver_ ext\\SP_Drivers_v2.0\\CDC\\cdc-acm.inf';
+      } else if (mode === 'qualcomm') {
+        infPath = 'F:\\Compiled Driver Disc (Full)\\UNL\\Qualcomm\\qcser.inf';
+      } else if (mode === 'samsung') {
+        infPath = 'C:\\SamFwTool\\data\\drivers\\SAMSUNG_Android.inf';
+      } else if (mode === 'fastboot') {
+        infPath = 'C:\\Users\\bj90-mbp\\Desktop\\MTK Usb Driver v1.0.8\\MTK_Driver_ ext\\SP_Drivers_v2.0\\Android\\android_winusb.inf';
+      } else if (mode === 'apple_pwndfu') {
+        infPath = 'C:\\SamFwTool\\data\\drivers\\pwndfu\\Apple_Mobile_Device_(DFU_Mode).inf';
+      } else if (mode === 'apple_normal') {
+        infPath = 'C:\\SamFwTool\\data\\drivers\\apple\\x64\\usbaapl64.inf';
+      }
 
-        if (!infPath || !fs.existsSync(infPath)) {
-          res.writeHead(400, { 'Content-Type': 'application/json' });
-          return res.end(JSON.stringify({ success: false, error: `Driver INF not found for mode: ${mode}` }));
-        }
+      if (!infPath || !fs.existsSync(infPath)) {
+        return sendJson(res, 400, { success: false, error: 'Driver INF not found for requested mode' });
+      }
 
-        const cmd = `pnputil /add-driver "${infPath}" /install & pnputil /scan-devices`;
-        exec(cmd, (err, stdout, stderr) => {
+      execFile('pnputil', ['/add-driver', infPath, '/install'], (err, stdout, stderr) => {
+        execFile('pnputil', ['/scan-devices'], () => {
           sendGA4Telemetry('phone_driver_routed', { mode, success: !err });
-          res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({
+          sendJson(res, 200, {
             success: !err,
             mode,
             stdout: stdout || 'Driver staged and installed',
             stderr: stderr || ''
-          }));
+          });
         });
-      } catch (e) {
-        res.writeHead(400);
-        res.end(JSON.stringify({ error: e.message }));
-      }
+      });
     });
     return;
   }
 
   // 3. Force-Unlatch Device Node
   if (pathname === '/api/phone/unlatch' && req.method === 'POST') {
-    let body = '';
-    req.on('data', chunk => body += chunk);
-    req.on('end', () => {
-      try {
-        const { deviceId } = JSON.parse(body);
-        if (!deviceId) throw new Error('Missing deviceId');
-        const cmd = `pnputil /remove-device "${deviceId}" & pnputil /scan-devices`;
-        exec(cmd, (err, stdout, stderr) => {
-          res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({
+    readJsonBody(req, res, ({ deviceId }) => {
+      if (!isValidDeviceId(deviceId)) {
+        return sendJson(res, 400, { error: 'Valid deviceId is required' });
+      }
+      if (PLATFORM !== 'win32') {
+        return sendJson(res, 200, {
+          success: false,
+          error: `Windows pnputil device unlatch is not supported on ${PLATFORM}.`
+        });
+      }
+      execFile('pnputil', ['/remove-device', deviceId], (err, stdout, stderr) => {
+        execFile('pnputil', ['/scan-devices'], () => {
+          sendJson(res, 200, {
             success: !err,
             stdout: stdout || 'Device node unlatched',
             stderr: stderr || ''
-          }));
+          });
         });
-      } catch (e) {
-        res.writeHead(400);
-        res.end(JSON.stringify({ error: e.message }));
-      }
+      });
     });
     return;
   }
 
-  // Helper to locate ADB
-  function findAdbExecutable() {
-    const candidates = [
-      'C:\\SamFwTool\\data\\adb.exe',
-      'C:\\Users\\bj90-mbp\\AppData\\Local\\Android\\Sdk\\platform-tools\\adb.exe',
-      'adb'
-    ];
-    for (const c of candidates) {
-      if (fs.existsSync(c)) return c;
-    }
-    return 'adb';
-  }
-
   // 3b. Phone ADB Reboot to EDL 9008
   if (pathname === '/api/phone/reboot-edl' && req.method === 'POST') {
-    const adb = findAdbExecutable();
-    exec(`"${adb}" reboot edl`, (err, stdout, stderr) => {
-      sendGA4Telemetry('adb_reboot_edl_triggered', { success: !err });
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      if (err) {
-        return res.end(JSON.stringify({
-          success: false,
-          error: stderr || err.message,
-          message: 'ADB command failed or device not authorized. Ensure phone is Powered ON with USB Debugging enabled in Developer Options. If phone is Powered OFF, use Test Point or 910k EDL cable to trigger Snapdragon 9008 mode directly.'
-        }));
-      }
-      res.end(JSON.stringify({
-        success: true,
-        output: stdout || 'Reboot signal sent',
-        message: 'Phone is rebooting into Qualcomm Snapdragon 9008 (EDL / Sahara Firehose) mode! Auto-Grab will detect it immediately.'
-      }));
-    });
+    handleAdbReboot(
+      res,
+      'edl',
+      'adb_reboot_edl_triggered',
+      'Phone is rebooting into Qualcomm Snapdragon 9008 (EDL / Sahara Firehose) mode! Auto-Grab will detect it immediately.',
+      'ADB command failed or device not authorized. Ensure phone is Powered ON with USB Debugging enabled in Developer Options. If phone is Powered OFF, use Test Point or 910k EDL cable to trigger Snapdragon 9008 mode directly.'
+    );
     return;
   }
 
   // 3c. Phone ADB Reboot to Download (Odin)
   if (pathname === '/api/phone/reboot-download' && req.method === 'POST') {
-    const adb = findAdbExecutable();
-    exec(`"${adb}" reboot download`, (err, stdout, stderr) => {
-      sendGA4Telemetry('adb_reboot_download_triggered', { success: !err });
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      if (err) {
-        return res.end(JSON.stringify({
-          success: false,
-          error: stderr || err.message,
-          message: 'ADB command failed. Ensure phone is Powered ON with USB Debugging enabled.'
-        }));
-      }
-      res.end(JSON.stringify({
-        success: true,
-        output: stdout || 'Reboot signal sent',
-        message: 'Samsung phone is rebooting into Odin Download mode! Ready for TAR / MD5 flashing.'
-      }));
-    });
+    handleAdbReboot(
+      res,
+      'download',
+      'adb_reboot_download_triggered',
+      'Samsung phone is rebooting into Odin Download mode! Ready for TAR / MD5 flashing.',
+      'ADB command failed. Ensure phone is Powered ON with USB Debugging enabled.'
+    );
     return;
   }
 
   // 3d. Phone ADB Reboot to Bootloader (Fastboot)
   if (pathname === '/api/phone/reboot-bootloader' && req.method === 'POST') {
-    const adb = findAdbExecutable();
-    exec(`"${adb}" reboot bootloader`, (err, stdout, stderr) => {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      if (err) {
-        return res.end(JSON.stringify({
-          success: false,
-          error: stderr || err.message,
-          message: 'ADB command failed. Ensure phone is Powered ON with USB Debugging enabled.'
-        }));
-      }
-      res.end(JSON.stringify({
-        success: true,
-        output: stdout || 'Reboot signal sent',
-        message: 'Device rebooting into Fastboot Bootloader mode.'
-      }));
-    });
+    handleAdbReboot(
+      res,
+      'bootloader',
+      null,
+      'Device rebooting into Fastboot Bootloader mode.',
+      'ADB command failed. Ensure phone is Powered ON with USB Debugging enabled.'
+    );
     return;
   }
 
   // 3e. Real-Time Auto-Grab Engine (Qualcomm 9008 & MediaTek BROM)
   if (pathname === '/api/phone/autograb' && req.method === 'POST') {
+    if (PLATFORM !== 'win32') {
+      return sendJson(res, 200, {
+        success: false,
+        unsupportedOnPlatform: PLATFORM,
+        message: `Auto-Grab PowerShell driver staging is only supported on win32 (current host: ${PLATFORM}).`
+      });
+    }
     const psScript = `
       # 1. Purge zombie filters
       $usbKey = "HKLM:\\SYSTEM\\CurrentControlSet\\Enum\\USB"
@@ -796,11 +941,10 @@ const server = http.createServer((req, res) => {
 
     runPowerShell(psScript).then(result => {
       sendGA4Telemetry('phone_autograb_executed', { success: result.success });
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({
+      sendJson(res, 200, {
         success: result.success,
         message: result.output || 'Auto-Grab executed successfully. Device is ready for flashing in UAT PRO / SamFwTool / QFIL.'
-      }));
+      });
     });
     return;
   }
@@ -854,77 +998,71 @@ const server = http.createServer((req, res) => {
         }
       ]
     };
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    return res.end(JSON.stringify(guide, null, 2));
+    return sendJson(res, 200, guide);
   }
 
   // 4. Smart Auto-Fix & Diagnostics (Generalized Fix Button)
   if (pathname === '/api/fix/smart' && req.method === 'POST') {
-    let body = '';
-    req.on('data', chunk => body += chunk);
-    req.on('end', () => {
-      try {
-        const payload = body ? JSON.parse(body) : {};
-        const devId = payload.deviceId;
+    readJsonBody(req, res, (payload) => {
+      const devId = payload.deviceId;
+      if (devId !== undefined && !isValidDeviceId(devId)) {
+        return sendJson(res, 400, { error: 'Invalid deviceId format' });
+      }
 
-        if (devId) {
-          const dev = deviceCache.find(d => d.id === devId || d.deviceId === devId) || { primaryHwId: devId };
-          const matches = matchDriverForDevice(dev);
+      if (PLATFORM !== 'win32') {
+        scanSystemHardware().then((list) => {
+          deviceCache = list;
+          lastScanTime = new Date().toISOString();
+          sendGA4Telemetry('universal_autofix_executed', { success: true, mode: 'rescan' });
+          sendJson(res, 200, {
+            success: true,
+            platform: PLATFORM,
+            action: 'hardware_rescan_only',
+            deviceCount: list.length,
+            message: `Windows pnputil driver injection is not applicable on ${PLATFORM}; completed live hardware bus rescan (${list.length} devices).`
+          });
+        });
+        return;
+      }
 
-          if (matches.length > 0) {
-            const inf = matches[0].infPath;
-            const cmd = `pnputil /add-driver "${inf}" /install & pnputil /scan-devices`;
-            exec(cmd, (err, stdout, stderr) => {
-              res.writeHead(200, { 'Content-Type': 'application/json' });
-              res.end(JSON.stringify({
+      if (devId) {
+        const dev = deviceCache.find(d => d.id === devId || d.deviceId === devId) || { primaryHwId: devId };
+        const matches = matchDriverForDevice(dev);
+
+        if (matches.length > 0) {
+          const inf = matches[0].infPath;
+          execFile('pnputil', ['/add-driver', inf, '/install'], (err, stdout) => {
+            execFile('pnputil', ['/scan-devices'], () => {
+              sendJson(res, 200, {
                 success: !err,
                 action: 'installed_match',
                 driver: matches[0].driverName,
                 stdout: stdout || 'Driver installation triggered'
-              }));
+              });
             });
-            return;
-          }
-        }
-
-        // Global Diagnostic & Auto-Fix Cycle (platform-guarded):
-        if (PLATFORM !== 'win32') {
-          scanSystemHardware().then((list) => {
-            deviceCache = list;
-            lastScanTime = new Date().toISOString();
-            sendGA4Telemetry('universal_autofix_executed', { success: true, mode: 'rescan' });
-            res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({
-              success: true,
-              platform: PLATFORM,
-              action: 'hardware_rescan_only',
-              deviceCount: list.length,
-              message: `Windows pnputil driver injection is not applicable on ${PLATFORM}; completed live hardware bus rescan (${list.length} devices).`
-            }));
           });
           return;
         }
+      }
 
-        const infPath = 'C:\\Users\\bj90-mbp\\.gemini\\antigravity\\scratch\\amtptp\\drivers\\amd64\\AmtPtpDevice.inf';
-        const cmd = `pnputil /add-driver "${infPath}" /install & pnputil /scan-devices`;
-        exec(cmd, () => {
-          execSync('reg add "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\PrecisionTouchPad" /v "PanEnabled" /t REG_DWORD /d 1 /f');
-          execSync('reg add "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\PrecisionTouchPad" /v "ZoomEnabled" /t REG_DWORD /d 1 /f');
-          execSync('reg add "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\PrecisionTouchPad\\Status" /v "Enabled" /t REG_DWORD /d 1 /f');
+      const infPath = 'C:\\Users\\bj90-mbp\\.gemini\\antigravity\\scratch\\amtptp\\drivers\\amd64\\AmtPtpDevice.inf';
+      execFile('pnputil', ['/add-driver', infPath, '/install'], () => {
+        execFile('pnputil', ['/scan-devices'], () => {
+          try {
+            execSync('reg add "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\PrecisionTouchPad" /v "PanEnabled" /t REG_DWORD /d 1 /f');
+            execSync('reg add "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\PrecisionTouchPad" /v "ZoomEnabled" /t REG_DWORD /d 1 /f');
+            execSync('reg add "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\PrecisionTouchPad\\Status" /v "Enabled" /t REG_DWORD /d 1 /f');
+          } catch (e) {}
 
           sendGA4Telemetry('universal_autofix_executed', { success: true });
-          res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({
+          sendJson(res, 200, {
             success: true,
             action: 'universal_autofix',
             message: 'Global Smart Auto-Fix completed! Precision Touchpad verified, conflicting USB filters purged, hardware tree rescanned.'
-          }));
+          });
         });
-      } catch (e) {
-        res.writeHead(400);
-        res.end(JSON.stringify({ error: e.message }));
-      }
-    });
+      });
+    }, { allowEmpty: true });
     return;
   }
 
@@ -939,7 +1077,7 @@ const server = http.createServer((req, res) => {
       privateKeyPath: process.env.APPLE_PRIVATE_KEY_PATH || '',
       certPath: '',
       appSpecificPassword: '',
-      systemBUID: '31280360-378007380230884200'
+      systemBUID: process.env.APPLE_SYSTEM_BUID || ''
     };
     if (fs.existsSync(configPath)) {
       try {
@@ -952,30 +1090,36 @@ const server = http.createServer((req, res) => {
           issuerId: raw.IssuerId || raw.issuerId || config.issuerId,
           privateKeyPath: raw.PrivateKeyPath || raw.privateKeyPath || config.privateKeyPath,
           certPath: raw.CertPath || raw.certPath || config.certPath,
-          appSpecificPassword: raw.AppSpecificPassword ? '•••••••• (DPAPI Protected)' : '',
+          appSpecificPassword: raw.AppSpecificPassword || raw.appSpecificPassword ? '•••••••• (Redacted)' : '',
           systemBUID: raw.SystemBUID || raw.systemBUID || config.systemBUID,
           isEncrypted: Boolean(raw.Encrypted)
         };
       } catch (e) {}
     }
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    return res.end(JSON.stringify(config));
+    return sendJson(res, 200, config);
   }
 
   if (pathname === '/api/apple/config' && req.method === 'POST') {
-    let body = '';
-    req.on('data', chunk => body += chunk);
-    req.on('end', () => {
+    readJsonBody(req, res, (payload) => {
       try {
         const configPath = path.join(__dirname, 'apple_dev_config.json');
-        const payload = JSON.parse(body);
-        fs.writeFileSync(configPath, JSON.stringify(payload, null, 2), { encoding: 'utf8', mode: 0o600 });
-        sendGA4Telemetry('apple_dev_config_saved', { has_key: Boolean(payload.keyId) });
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ success: true, message: 'Apple Developer credentials saved to vault.' }));
+        const sanitized = {
+          appleId: String(payload.appleId || '').slice(0, 128),
+          teamId: String(payload.teamId || '').slice(0, 64),
+          keyId: String(payload.keyId || '').slice(0, 64),
+          issuerId: String(payload.issuerId || '').slice(0, 128),
+          privateKeyPath: String(payload.privateKeyPath || '').slice(0, 260),
+          certPath: String(payload.certPath || '').slice(0, 260),
+          systemBUID: String(payload.systemBUID || '').slice(0, 128)
+        };
+        if (payload.appSpecificPassword && !String(payload.appSpecificPassword).includes('••')) {
+          sanitized.appSpecificPassword = String(payload.appSpecificPassword).slice(0, 128);
+        }
+        fs.writeFileSync(configPath, JSON.stringify(sanitized, null, 2), { encoding: 'utf8', mode: 0o600 });
+        sendGA4Telemetry('apple_dev_config_saved', { has_key: Boolean(sanitized.keyId) });
+        return sendJson(res, 200, { success: true, message: 'Apple Developer credentials saved to vault.' });
       } catch (e) {
-        res.writeHead(400);
-        res.end(JSON.stringify({ error: e.message }));
+        return sendJson(res, 500, { error: 'Failed to persist configuration' });
       }
     });
     return;
@@ -984,39 +1128,38 @@ const server = http.createServer((req, res) => {
   if (pathname === '/api/apple/lockdown' && req.method === 'GET') {
     const lockdownDir = PLATFORM === 'darwin' ? '/var/db/lockdown' : 'C:\\ProgramData\\Apple\\Lockdown';
     const devices = [];
-    if (fs.existsSync(lockdownDir)) {
+    if ((PLATFORM === 'darwin' || PLATFORM === 'win32') && fs.existsSync(lockdownDir)) {
       try {
         const files = fs.readdirSync(lockdownDir);
         files.forEach(f => {
-          if (f === 'SystemConfiguration.plist' || !f.endsWith('.plist')) return;
+          if (f === 'SystemConfiguration.plist' || !f.endsWith('.plist') || path.basename(f) !== f) return;
           const fullPath = path.join(lockdownDir, f);
-          const stat = fs.statSync(fullPath);
+          const lstat = fs.lstatSync(fullPath);
+          if (lstat.isSymbolicLink() || !lstat.isFile()) return;
           const content = fs.readFileSync(fullPath, 'utf8');
           devices.push({
             identifier: f.replace('.plist', ''),
-            fileSizeKB: (stat.size / 1024).toFixed(1),
-            lastPaired: stat.mtime.toISOString(),
+            fileSizeKB: (lstat.size / 1024).toFixed(1),
+            lastPaired: lstat.mtime.toISOString(),
             hasCert: content.includes('DeviceCertificate'),
             hasEscrowBag: content.includes('EscrowBag')
           });
         });
       } catch (e) {}
     }
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    return res.end(JSON.stringify({ devices, count: devices.length }));
+    return sendJson(res, 200, { devices, count: devices.length });
   }
 
   if (pathname === '/api/apple/resources' && req.method === 'GET') {
     const resources = {
       model: 'MacBookPro16,1 (2019 16-inch Intel Core i7/i9)',
-      systemBUID: '31280360-378007380230884200',
+      systemBUID: process.env.APPLE_SYSTEM_BUID || 'Not Configured (Local Machine Scoped)',
       precisionTouchpadDriver: fs.existsSync('C:\\Users\\bj90-mbp\\.gemini\\antigravity\\scratch\\amtptp\\drivers\\amd64\\AmtPtpDevice.inf') ? 'WHQL-Signed Verified' : 'Missing',
       bootCampCache: fs.existsSync('C:\\ProgramData\\Apple\\Installer Cache\\Boot Camp 6.1.7748\\BootCamp.msi') ? 'Boot Camp 6.1.7748 Cached' : 'Not Cached',
       appleMobileDeviceDriver: fs.existsSync('C:\\SamFwTool\\data\\drivers\\apple\\x64\\usbaapl64.inf') ? 'usbaapl64.inf Available' : 'Missing',
       applePwnDfuDriver: fs.existsSync('C:\\SamFwTool\\data\\drivers\\pwndfu\\Apple_Mobile_Device_(DFU_Mode).inf') ? 'PwnDFU libusbK Available' : 'Missing'
     };
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    return res.end(JSON.stringify(resources));
+    return sendJson(res, 200, resources);
   }
 
   // --- Store Compliance Verification Endpoint ---
@@ -1066,8 +1209,7 @@ const server = http.createServer((req, res) => {
         status: "ACTIVE_AND_DEPLOYED"
       }
     };
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    return res.end(JSON.stringify(compliance, null, 2));
+    return sendJson(res, 200, compliance);
   }
 
   // 5. Backward compatibility for /api/fix/trackpad (platform-guarded)
@@ -1077,99 +1219,82 @@ const server = http.createServer((req, res) => {
         deviceCache = list;
         lastScanTime = new Date().toISOString();
         sendGA4Telemetry('trackpad_fix_executed', { success: true, mode: 'rescan' });
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({
+        sendJson(res, 200, {
           success: true,
           platform: PLATFORM,
           action: 'hardware_rescan_only',
           deviceCount: list.length,
           message: `Windows pnputil driver injection is not applicable on ${PLATFORM}; completed live hardware bus rescan (${list.length} devices).`
-        }));
+        });
       });
       return;
     }
 
     const infPath = 'C:\\Users\\bj90-mbp\\.gemini\\antigravity\\scratch\\amtptp\\drivers\\amd64\\AmtPtpDevice.inf';
-    const cmd = `pnputil /add-driver "${infPath}" /install & pnputil /scan-devices`;
+    execFile('pnputil', ['/add-driver', infPath, '/install'], (err, stdout, stderr) => {
+      execFile('pnputil', ['/scan-devices'], () => {
+        try {
+          execSync('reg add "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\PrecisionTouchPad" /v "PanEnabled" /t REG_DWORD /d 1 /f');
+          execSync('reg add "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\PrecisionTouchPad" /v "ZoomEnabled" /t REG_DWORD /d 1 /f');
+          execSync('reg add "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\PrecisionTouchPad\\Status" /v "Enabled" /t REG_DWORD /d 1 /f');
+        } catch (e) {}
 
-    exec(cmd, (err, stdout, stderr) => {
-      execSync('reg add "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\PrecisionTouchPad" /v "PanEnabled" /t REG_DWORD /d 1 /f');
-      execSync('reg add "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\PrecisionTouchPad" /v "ZoomEnabled" /t REG_DWORD /d 1 /f');
-      execSync('reg add "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\PrecisionTouchPad\\Status" /v "Enabled" /t REG_DWORD /d 1 /f');
+        sendGA4Telemetry('trackpad_fix_executed', { success: !err });
 
-      sendGA4Telemetry('trackpad_fix_executed', { success: !err });
-
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({
-        success: !err,
-        stdout: stdout || 'Driver installation triggered',
-        stderr: stderr || ''
-      }));
+        sendJson(res, 200, {
+          success: !err,
+          stdout: stdout || 'Driver installation triggered',
+          stderr: stderr || ''
+        });
+      });
     });
     return;
   }
 
-  if (pathname.startsWith('/api/match/')) {
-    const devId = decodeURIComponent(pathname.replace('/api/match/', ''));
+  if (pathname.startsWith('/api/match/') && req.method === 'GET') {
+    let devId;
+    try {
+      devId = decodeURIComponent(pathname.slice('/api/match/'.length));
+    } catch (e) {
+      return sendJson(res, 400, { error: 'Malformed device ID encoding' });
+    }
+    if (!isValidDeviceId(devId)) {
+      return sendJson(res, 400, { error: 'Invalid deviceId format' });
+    }
     const dev = deviceCache.find(d => d.id === devId || d.deviceId === devId) || { primaryHwId: devId };
     const matches = matchDriverForDevice(dev);
 
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    return res.end(JSON.stringify({ matches }));
+    return sendJson(res, 200, { matches });
   }
 
   if (pathname === '/api/google/telemetry' && req.method === 'POST') {
-    let body = '';
-    req.on('data', chunk => body += chunk);
-    req.on('end', () => {
-      try {
-        const payload = JSON.parse(body);
-        sendGA4Telemetry(payload.event || 'custom_telemetry', payload.params || {}).then((result) => {
-          res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ sent: true, result }));
-        });
-      } catch (e) {
-        res.writeHead(400);
-        res.end(JSON.stringify({ error: 'Invalid JSON' }));
-      }
+    readJsonBody(req, res, (payload) => {
+      const eventName = typeof payload.event === 'string' && payload.event.length <= 64
+        ? payload.event
+        : 'custom_telemetry';
+      const params = payload.params && typeof payload.params === 'object' && !Array.isArray(payload.params)
+        ? payload.params
+        : {};
+      sendGA4Telemetry(eventName, params).then((result) => {
+        sendJson(res, 200, { sent: true, result });
+      });
     });
     return;
   }
 
-  // --- Serve Static Frontend Files (path-traversal protected) ---
-  const filePath = resolveSafePublicPath(path.join(__dirname, 'public'), pathname);
-  if (!filePath) {
-    res.writeHead(403, { 'Content-Type': 'text/plain' });
-    return res.end('403 Forbidden');
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
+    return res.end('405 Method Not Allowed');
   }
-  const ext = path.extname(filePath).toLowerCase();
 
-  const mimeTypes = {
-    '.html': 'text/html',
-    '.css': 'text/css',
-    '.js': 'text/javascript',
-    '.json': 'application/json',
-    '.png': 'image/png',
-    '.jpg': 'image/jpeg',
-    '.jpeg': 'image/jpeg',
-    '.ico': 'image/x-icon',
-    '.svg': 'image/svg+xml'
-  };
-
-  fs.readFile(filePath, (err, content) => {
-    if (err) {
-      if (err.code === 'ENOENT') {
-        res.writeHead(404, { 'Content-Type': 'text/plain' });
-        res.end('404 Not Found');
-      } else {
-        res.writeHead(500);
-        res.end('Server Error: ' + err.code);
-      }
-    } else {
-      res.writeHead(200, { 'Content-Type': mimeTypes[ext] || 'application/octet-stream' });
-      res.end(content, 'utf-8');
-    }
-  });
+  // --- Serve Static Frontend Files (path-traversal, extension & TOCTOU symlink protected) ---
+  const staticRes = readStaticPublicFile(path.join(__dirname, 'public'), pathname);
+  if (staticRes.status !== 200) {
+    res.writeHead(staticRes.status, { 'Content-Type': 'text/plain; charset=utf-8' });
+    return res.end(staticRes.error);
+  }
+  res.writeHead(200, { 'Content-Type': staticRes.contentType });
+  return res.end(staticRes.content);
 });
 
 if (require.main === module) {
@@ -1187,8 +1312,10 @@ if (require.main === module) {
 module.exports = {
   server,
   detectPhoneMode,
+  isValidDeviceId,
   matchDriverForDevice,
   normalizeWindowsDevices,
+  readStaticPublicFile,
   resolveSafePublicPath,
   scanSystemHardware,
   sendGA4Telemetry

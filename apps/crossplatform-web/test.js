@@ -4,16 +4,39 @@
  */
 
 const assert = require('assert');
+const http = require('http');
 const os = require('os');
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const {
+  server,
   detectPhoneMode,
+  isValidDeviceId,
   matchDriverForDevice,
+  readStaticPublicFile,
   resolveSafePublicPath,
   sendGA4Telemetry
 } = require('./server.js');
+
+function httpRequest(port, reqPath, { method = 'GET', headers = {}, body = null } = {}) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ hostname: '127.0.0.1', port, path: reqPath, method, headers }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        resolve({
+          status: res.statusCode,
+          headers: res.headers,
+          body: Buffer.concat(chunks).toString('utf8')
+        });
+      });
+    });
+    req.on('error', reject);
+    if (body !== null) req.write(body);
+    req.end();
+  });
+}
 
 async function main() {
   console.log('====================================================');
@@ -88,12 +111,89 @@ async function main() {
   console.log('\n[TEST 5] Testing telemetry opt-in & PII guard...');
   const telemetryRes = await sendGA4Telemetry('test_event', { sample: 1 });
   assert.deepStrictEqual(telemetryRes, { skipped: true, reason: 'telemetry_opt_in_disabled' });
-  const serverSource = require('fs').readFileSync(path.join(__dirname, 'server.js'), 'utf8');
+  const serverSource = fs.readFileSync(path.join(__dirname, 'server.js'), 'utf8');
   assert.ok(!serverSource.includes("os.hostname() + '_' + os.userInfo().username"), 'Must not leak hostname/username PII in client_id');
-  console.log('  ✓ Telemetry disabled by default & source contains no host/user PII client ID.');
+  assert.strictEqual(isValidDeviceId('USB\\VID_05AC&PID_0340&MI_02'), true);
+  assert.strictEqual(isValidDeviceId('bad"id;rm -rf /'), false);
+  console.log('  ✓ Telemetry disabled by default, deviceId validated & no host/user PII client ID.');
+
+  // 6. Live Ephemeral HTTP Server Integration & Adversarial Security Suite
+  console.log('\n[TEST 6] Running live ephemeral HTTP integration & security suite...');
+  const realPublicDir = path.join(__dirname, 'public');
+  const tempSymlinkPath = path.join(realPublicDir, '__test_symlink_escape.html');
+  const tempDisallowedPath = path.join(realPublicDir, '__test_secret.pem');
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  try {
+    fs.symlinkSync(path.join(__dirname, 'server.js'), tempSymlinkPath);
+    fs.writeFileSync(tempDisallowedPath, 'PRIVATE KEY STUB', 'utf8');
+
+    const rootRes = await httpRequest(port, '/');
+    assert.strictEqual(rootRes.status, 200);
+    assert.strictEqual(rootRes.headers['x-content-type-options'], 'nosniff');
+    assert.strictEqual(rootRes.headers['x-frame-options'], 'DENY');
+    assert.ok(rootRes.body.includes('<html') || rootRes.body.includes('<!DOCTYPE html'));
+
+    const cssRes = await httpRequest(port, '/style.css');
+    assert.strictEqual(cssRes.status, 200);
+    assert.ok(cssRes.headers['content-type'].includes('text/css'));
+
+    const notFoundRes = await httpRequest(port, '/nonexistent_asset_67890.html');
+    assert.strictEqual(notFoundRes.status, 404);
+
+    const traversal1 = await httpRequest(port, '/../../etc/passwd');
+    assert.strictEqual(traversal1.status, 403);
+    const traversal2 = await httpRequest(port, '/..%2F..%2Fserver.js');
+    assert.strictEqual(traversal2.status, 403);
+
+    const symlinkRes = await httpRequest(port, '/__test_symlink_escape.html');
+    assert.strictEqual(symlinkRes.status, 403, 'Live HTTP must reject symlink escape inside public/');
+
+    const disallowedExtRes = await httpRequest(port, '/__test_secret.pem');
+    assert.strictEqual(disallowedExtRes.status, 403, 'Live HTTP must reject non-allowlisted file extensions');
+
+    const malformedRes = await httpRequest(port, '/%E0%A4%A');
+    assert.ok(malformedRes.status === 400 || malformedRes.status === 403);
+
+    const badMatchRes = await httpRequest(port, '/api/match/%E0%A4%A');
+    assert.strictEqual(badMatchRes.status, 400);
+
+    const sysRes = await httpRequest(port, '/api/system');
+    assert.strictEqual(sysRes.status, 200);
+    assert.strictEqual(sysRes.headers['cache-control'], 'no-store');
+    assert.strictEqual(sysRes.headers['x-content-type-options'], 'nosniff');
+    const sysJson = JSON.parse(sysRes.body);
+    assert.strictEqual(sysJson.username, undefined, '/api/system must not expose local OS username');
+    assert.strictEqual(sysJson.hostname, undefined, '/api/system must not expose local hostname');
+
+    const injectUnlatch = await httpRequest(port, '/api/phone/unlatch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ deviceId: 'USB\\VID_05AC";whoami' })
+    });
+    assert.strictEqual(injectUnlatch.status, 400);
+
+    const hugePayload = JSON.stringify({ event: 'big', params: { pad: 'A'.repeat(70000) } });
+    const hugeRes = await httpRequest(port, '/api/google/telemetry', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(hugePayload) },
+      body: hugePayload
+    });
+    assert.strictEqual(hugeRes.status, 413);
+
+    // Direct TOCTOU-hardened descriptor check on allowlist
+    const directDenied = readStaticPublicFile(realPublicDir, '/__test_secret.pem');
+    assert.strictEqual(directDenied.status, 403);
+
+    console.log(`  ✓ Live HTTP server (127.0.0.1:${port}) passed 11 endpoint/static/security checks.`);
+  } finally {
+    try { fs.unlinkSync(tempSymlinkPath); } catch (e) {}
+    try { fs.unlinkSync(tempDisallowedPath); } catch (e) {}
+    await new Promise((resolve) => server.close(resolve));
+  }
 
   console.log('\n====================================================');
-  console.log('  All 5 OmniDriver Real Server Tests Passed! [OK]    ');
+  console.log('  All 6 OmniDriver Real Server Tests Passed! [OK]    ');
   console.log('====================================================');
 }
 
