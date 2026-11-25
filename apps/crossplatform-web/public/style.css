@@ -935,3 +935,24 @@ body.density-spacious .metrics-grid {
   color: var(--cyan);
   border: 1px solid rgba(0, 240, 255, 0.35);
 }
+
+.macro-recipe-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding-top: 6px;
+  border-top: 1px dashed rgba(255, 255, 255, 0.10);
+}
+
+.macro-select {
+  min-width: 190px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: rgba(12, 16, 28, 0.88);
+  color: #f8fafc;
+  border: 1px solid rgba(34, 211, 238, 0.35);
+  font-size: 0.78rem;
+  font-weight: 600;
+}

@@ -19,7 +19,8 @@ const {
   matchDriverForDevice,
   readStaticPublicFile,
   resolveSafePublicPath,
-  sendGA4Telemetry
+  sendGA4Telemetry,
+  validateMacroRecipePayload
 } = require('./server.js');
 
 function httpRequest(port, reqPath, { method = 'GET', headers = {}, body = null } = {}) {
@@ -287,7 +288,54 @@ async function main() {
     assert.strictEqual(diffCheck.statusChanged.length, 1);
     assert.strictEqual(diffCheck.unchangedCount, 1);
 
-    console.log(`  ✓ Live HTTP server (127.0.0.1:${port}) passed 34 endpoint/static/CSRF/CSP/GUI contract checks.`);
+    // 10. NextWave 17.0 Saved Custom Macro Recipes & validateMacroRecipePayload
+    for (const nw17Id of [
+      'macroRecipeBar',
+      'macroRecipeSelect',
+      'btnRunMacroRecipe',
+      'btnSaveMacroRecipe',
+      'btnExportMacrosJSON',
+      'btnImportMacrosJSON',
+      'btnDeleteMacroRecipe',
+      'macroImportFileInput'
+    ]) {
+      assert.ok(rootRes.body.includes(nw17Id), `index.html missing NextWave 17.0 id=${nw17Id}`);
+    }
+    for (const nw17Fn of [
+      'loadSavedMacroRecipes',
+      'saveCurrentMacroRecipe',
+      'runSelectedMacroRecipe',
+      'exportMacroRecipesJSON',
+      'importMacroRecipesJSON',
+      'deleteSelectedMacroRecipe'
+    ]) {
+      assert.ok(appJsRes.body.includes(nw17Fn), `app.js missing NextWave 17.0 handler ${nw17Fn}`);
+    }
+
+    const validSingle = validateMacroRecipePayload({
+      id: 'm1',
+      name: 'Quick Attention Audit',
+      steps: ['rescan', 'attention_filter', 'snapshot_diff'],
+      dryRun: true
+    });
+    assert.strictEqual(validSingle.valid, true);
+    assert.strictEqual(validSingle.recipes.length, 1);
+    assert.strictEqual(validSingle.recipes[0].dryRun, true);
+
+    const validBatch = validateMacroRecipePayload([
+      { name: 'Full Sweep', steps: ['rescan', 'export_selected'] }
+    ]);
+    assert.strictEqual(validBatch.valid, true);
+    assert.strictEqual(validBatch.recipes.length, 1);
+
+    assert.strictEqual(validateMacroRecipePayload(null).valid, false);
+    assert.strictEqual(validateMacroRecipePayload([]).valid, false);
+    assert.strictEqual(validateMacroRecipePayload({ name: '   ', steps: ['rescan'] }).valid, false);
+    assert.strictEqual(validateMacroRecipePayload({ name: 'BadStep', steps: ['rescan', 'rm_rf'] }).valid, false);
+    assert.strictEqual(validateMacroRecipePayload({ name: 'TooMany', steps: Array(9).fill('rescan') }).valid, false);
+    assert.strictEqual(validateMacroRecipePayload({ name: 'BadDry', steps: ['rescan'], dryRun: 'yes' }).valid, false);
+
+    console.log(`  ✓ Live HTTP server (127.0.0.1:${port}) passed 48 endpoint/static/CSRF/CSP/GUI/Macro contract checks.`);
   } finally {
     try { fs.unlinkSync(tempSymlinkPath); } catch (e) {}
     try { fs.unlinkSync(tempDisallowedPath); } catch (e) {}

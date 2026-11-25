@@ -1428,6 +1428,57 @@ function diffDeviceSnapshots(previousDevices, currentDevices) {
   };
 }
 
+const ALLOWED_MACRO_STEPS = new Set([
+  'rescan',
+  'attention_filter',
+  'snapshot_diff',
+  'export_selected',
+]);
+
+function validateMacroRecipePayload(raw) {
+  if (raw === null || raw === undefined) {
+    return { valid: false, recipes: [], error: 'Macro recipe payload must be an object or non-empty array.' };
+  }
+  const list = Array.isArray(raw) ? raw : [raw];
+  if (list.length === 0) {
+    return { valid: false, recipes: [], error: 'Macro recipe array cannot be empty.' };
+  }
+  const normalized = [];
+  for (let i = 0; i < list.length; i += 1) {
+    const item = list[i];
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      return { valid: false, recipes: [], error: `Recipe at index ${i} must be an object.` };
+    }
+    if (typeof item.name !== 'string') {
+      return { valid: false, recipes: [], error: `Recipe at index ${i} missing string name.` };
+    }
+    const name = item.name.trim();
+    if (!name || name.length > 80) {
+      return { valid: false, recipes: [], error: `Recipe name at index ${i} must be 1..80 characters.` };
+    }
+    if (!Array.isArray(item.steps) || item.steps.length === 0 || item.steps.length > 8) {
+      return { valid: false, recipes: [], error: `Recipe '${name}' steps must contain 1..8 step IDs.` };
+    }
+    const cleanSteps = [];
+    for (const step of item.steps) {
+      if (typeof step !== 'string' || !ALLOWED_MACRO_STEPS.has(step)) {
+        return { valid: false, recipes: [], error: `Recipe '${name}' contains unsupported step '${String(step)}'.` };
+      }
+      cleanSteps.push(step);
+    }
+    if (item.dryRun !== undefined && typeof item.dryRun !== 'boolean') {
+      return { valid: false, recipes: [], error: `Recipe '${name}' dryRun field must be boolean when provided.` };
+    }
+    normalized.push({
+      id: typeof item.id === 'string' && item.id.trim() ? item.id.trim().slice(0, 64) : `macro-${i + 1}`,
+      name,
+      steps: cleanSteps,
+      dryRun: typeof item.dryRun === 'boolean' ? item.dryRun : false,
+    });
+  }
+  return { valid: true, recipes: normalized };
+}
+
 module.exports = {
   server,
   detectPhoneMode,
@@ -1440,5 +1491,6 @@ module.exports = {
   readStaticPublicFile,
   resolveSafePublicPath,
   scanSystemHardware,
-  sendGA4Telemetry
+  sendGA4Telemetry,
+  validateMacroRecipePayload
 };

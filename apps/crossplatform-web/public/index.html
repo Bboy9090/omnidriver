@@ -88,6 +88,16 @@
         <button id="btnSnapshotDiff" class="batch-btn batch-smart" type="button">Snapshot Diff</button>
         <button id="btnShortcutLegend" class="batch-btn" type="button">Shortcuts (?)</button>
       </div>
+      <div class="macro-recipe-bar" id="macroRecipeBar" role="group" aria-label="Saved Custom Macro Recipes">
+        <span class="oneclick-kicker">MACROS</span>
+        <select id="macroRecipeSelect" class="macro-select" aria-label="Saved Macro Recipe"></select>
+        <button id="btnRunMacroRecipe" class="batch-btn batch-flow-btn" type="button">Run Macro</button>
+        <button id="btnSaveMacroRecipe" class="batch-btn" type="button">Save Macro</button>
+        <button id="btnExportMacrosJSON" class="batch-btn batch-export" type="button">Export JSON</button>
+        <button id="btnImportMacrosJSON" class="batch-btn" type="button">Import JSON</button>
+        <button id="btnDeleteMacroRecipe" class="batch-btn" type="button">Delete</button>
+        <input type="file" id="macroImportFileInput" accept=".json,application/json" hidden>
+      </div>
       <div class="oneclick-status" id="oneClickStatus" role="status" aria-live="polite">
         Ready — Run 1-click sweep or preview steps safely before live execution.
       </div>

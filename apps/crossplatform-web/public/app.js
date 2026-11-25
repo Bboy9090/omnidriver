@@ -63,6 +63,33 @@ document.addEventListener('DOMContentLoaded', () => {
   if (btnSnapDiff) btnSnapDiff.addEventListener('click', runAndDisplaySnapshotDiff);
   if (btnShortcut) btnShortcut.addEventListener('click', () => toggleShortcutLegendModal());
   if (btnCloseShortcut) btnCloseShortcut.addEventListener('click', () => toggleShortcutLegendModal(false));
+
+  // NextWave 17.0 Saved Custom Macro Recipes
+  loadSavedMacroRecipes();
+  const btnRunMacro = document.getElementById('btnRunMacroRecipe');
+  const btnSaveMacro = document.getElementById('btnSaveMacroRecipe');
+  const btnExportMacros = document.getElementById('btnExportMacrosJSON');
+  const btnImportMacros = document.getElementById('btnImportMacrosJSON');
+  const btnDeleteMacro = document.getElementById('btnDeleteMacroRecipe');
+  const macroImportInput = document.getElementById('macroImportFileInput');
+
+  if (btnRunMacro) btnRunMacro.addEventListener('click', runSelectedMacroRecipe);
+  if (btnSaveMacro) btnSaveMacro.addEventListener('click', saveCurrentMacroRecipe);
+  if (btnExportMacros) btnExportMacros.addEventListener('click', exportMacroRecipesJSON);
+  if (btnImportMacros && macroImportInput) {
+    btnImportMacros.addEventListener('click', () => macroImportInput.click());
+    macroImportInput.addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        importMacroRecipesJSON(String(reader.result || ''));
+        macroImportInput.value = '';
+      };
+      reader.readAsText(file);
+    });
+  }
+  if (btnDeleteMacro) btnDeleteMacro.addEventListener('click', deleteSelectedMacroRecipe);
   if (shortcutModal) {
     shortcutModal.addEventListener('click', (e) => {
       if (e.target.id === 'shortcutModal') toggleShortcutLegendModal(false);
@@ -1110,4 +1137,172 @@ function runAndDisplaySnapshotDiff() {
   const diff = computeDeviceSnapshotDiff(previousScanSnapshot, allDevices);
   if (banner) banner.textContent = diff.summary;
   previousScanSnapshot = allDevices.map(d => ({ ...d }));
+}
+
+// --- NextWave 17.0 Saved Custom Macro Recipes & Portable JSON ---
+
+const MACRO_STORAGE_KEY = 'omnidriver_saved_macros_v1';
+const ALLOWED_MACRO_STEPS_CLIENT = new Set(['rescan', 'attention_filter', 'snapshot_diff', 'export_selected']);
+
+function getDefaultMacroRecipes() {
+  return [
+    {
+      id: 'macro-triage',
+      name: 'Attention & Snapshot Diff Triage',
+      steps: ['rescan', 'attention_filter', 'snapshot_diff'],
+      dryRun: false
+    },
+    {
+      id: 'macro-audit-export',
+      name: 'Rescan & Export Selected Hardware',
+      steps: ['rescan', 'snapshot_diff', 'export_selected'],
+      dryRun: false
+    }
+  ];
+}
+
+function renderMacroRecipeSelect(recipes, selectId = null) {
+  const selectEl = document.getElementById('macroRecipeSelect');
+  if (!selectEl) return;
+  selectEl.innerHTML = '';
+  recipes.forEach((rec) => {
+    const opt = document.createElement('option');
+    opt.value = rec.id;
+    opt.textContent = `${rec.name} (${rec.steps.length} steps)`;
+    selectEl.appendChild(opt);
+  });
+  if (selectId && recipes.some(r => r.id === selectId)) {
+    selectEl.value = selectId;
+  }
+}
+
+function loadSavedMacroRecipes() {
+  let recipes = getDefaultMacroRecipes();
+  try {
+    const raw = localStorage.getItem(MACRO_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        recipes = parsed;
+      }
+    } else {
+      localStorage.setItem(MACRO_STORAGE_KEY, JSON.stringify(recipes));
+    }
+  } catch (e) {}
+  renderMacroRecipeSelect(recipes);
+  return recipes;
+}
+
+function saveCurrentMacroRecipe() {
+  const nameRaw = window.prompt('Name this macro recipe:', `Custom Triage (${currentCategory})`);
+  if (!nameRaw || !nameRaw.trim()) return;
+  const dryRunEl = document.getElementById('chkDryRunFlow');
+  const recipes = loadSavedMacroRecipes();
+  const next = {
+    id: `macro-${Date.now()}`,
+    name: nameRaw.trim().slice(0, 80),
+    steps: currentCategory === 'attention'
+      ? ['rescan', 'attention_filter', 'snapshot_diff']
+      : ['rescan', 'snapshot_diff', 'export_selected'],
+    dryRun: Boolean(dryRunEl && dryRunEl.checked)
+  };
+  const updated = [next, ...recipes];
+  localStorage.setItem(MACRO_STORAGE_KEY, JSON.stringify(updated));
+  renderMacroRecipeSelect(updated, next.id);
+  const statusEl = document.getElementById('oneClickStatus');
+  if (statusEl) statusEl.textContent = `Saved custom macro recipe "${next.name}".`;
+}
+
+async function runSelectedMacroRecipe() {
+  const selectEl = document.getElementById('macroRecipeSelect');
+  const statusEl = document.getElementById('oneClickStatus');
+  const dryRunEl = document.getElementById('chkDryRunFlow');
+  const recipes = loadSavedMacroRecipes();
+  const chosen = recipes.find(r => r.id === (selectEl && selectEl.value)) || recipes[0];
+  if (!chosen) return;
+  const isDryRun = Boolean((dryRunEl && dryRunEl.checked) || chosen.dryRun);
+  if (isDryRun) {
+    if (statusEl) {
+      statusEl.textContent = `[DRY-RUN MACRO] "${chosen.name}" would execute: ${chosen.steps.join(' -> ')}. Zero mutations.`;
+    }
+    return;
+  }
+  for (const step of chosen.steps) {
+    if (step === 'rescan') {
+      await initSystem();
+      await loadDevices();
+    } else if (step === 'attention_filter') {
+      batchSelectSmart('attention');
+    } else if (step === 'snapshot_diff') {
+      runAndDisplaySnapshotDiff();
+    } else if (step === 'export_selected') {
+      exportSelectedDevicesJSON();
+    }
+  }
+  if (statusEl) {
+    statusEl.textContent = `[MACRO COMPLETE] Executed "${chosen.name}" (${chosen.steps.join(' -> ')}).`;
+  }
+}
+
+function exportMacroRecipesJSON() {
+  const recipes = loadSavedMacroRecipes();
+  const blob = new Blob([JSON.stringify(recipes, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `OmniDriver_MacroRecipes_${recipes.length}.json`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+  const statusEl = document.getElementById('oneClickStatus');
+  if (statusEl) statusEl.textContent = `Exported ${recipes.length} macro recipe(s) to ${a.download}.`;
+}
+
+function importMacroRecipesJSON(jsonText) {
+  const statusEl = document.getElementById('oneClickStatus');
+  try {
+    const parsed = JSON.parse(jsonText);
+    const list = Array.isArray(parsed) ? parsed : [parsed];
+    const clean = list.filter((r) =>
+      r &&
+      typeof r.name === 'string' &&
+      r.name.trim().length > 0 &&
+      r.name.trim().length <= 80 &&
+      Array.isArray(r.steps) &&
+      r.steps.length > 0 &&
+      r.steps.length <= 8 &&
+      r.steps.every(s => ALLOWED_MACRO_STEPS_CLIENT.has(s))
+    ).map((r, idx) => ({
+      id: typeof r.id === 'string' && r.id.trim() ? r.id.trim() : `macro-imp-${Date.now()}-${idx}`,
+      name: r.name.trim(),
+      steps: [...r.steps],
+      dryRun: Boolean(r.dryRun)
+    }));
+    if (clean.length === 0) {
+      if (statusEl) statusEl.textContent = '[MACRO IMPORT REJECTED] Invalid or empty macro recipe JSON.';
+      return 0;
+    }
+    const existing = loadSavedMacroRecipes();
+    const merged = [...clean, ...existing.filter(e => !clean.some(c => c.id === e.id))];
+    localStorage.setItem(MACRO_STORAGE_KEY, JSON.stringify(merged));
+    renderMacroRecipeSelect(merged, clean[0].id);
+    if (statusEl) statusEl.textContent = `Imported ${clean.length} macro recipe(s) cleanly.`;
+    return clean.length;
+  } catch (err) {
+    if (statusEl) statusEl.textContent = `[MACRO IMPORT REJECTED] ${err.message}`;
+    return 0;
+  }
+}
+
+function deleteSelectedMacroRecipe() {
+  const selectEl = document.getElementById('macroRecipeSelect');
+  const targetId = selectEl && selectEl.value;
+  if (!targetId) return;
+  const remaining = loadSavedMacroRecipes().filter(r => r.id !== targetId);
+  const finalList = remaining.length > 0 ? remaining : getDefaultMacroRecipes();
+  localStorage.setItem(MACRO_STORAGE_KEY, JSON.stringify(finalList));
+  renderMacroRecipeSelect(finalList);
+  const statusEl = document.getElementById('oneClickStatus');
+  if (statusEl) statusEl.textContent = 'Updated saved macro recipe list.';
 }
