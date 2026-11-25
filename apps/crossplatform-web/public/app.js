@@ -5,6 +5,7 @@ let currentSystemInfo = {};
 let selectedDeviceIds = new Set();
 let selectionUndoStack = [];
 let lastFilteredDevices = [];
+let previousScanSnapshot = null;
 
 document.addEventListener('DOMContentLoaded', () => {
   initSystem();
@@ -40,6 +41,34 @@ document.addEventListener('DOMContentLoaded', () => {
   if (btnExportJson) btnExportJson.addEventListener('click', exportSelectedDevicesJSON);
   if (btnOneClick) btnOneClick.addEventListener('click', runOneClickDiagnosticsSweep);
 
+  // NextWave 13.0 Workspace Presets, Deck Toggle, Snapshot Diff & Shortcut Legend HUD
+  const savedDensity = localStorage.getItem('omnidriver_density_v1') || 'comfortable';
+  applyWorkspaceDensity(savedDensity, false);
+  if (localStorage.getItem('omnidriver_flowdeck_v1') === 'collapsed') {
+    toggleFlowDeckVisibility(true);
+  }
+  const btnDensCompact = document.getElementById('btnDensityCompact');
+  const btnDensBal = document.getElementById('btnDensityBalanced');
+  const btnDensSpace = document.getElementById('btnDensitySpacious');
+  const btnToggleDeck = document.getElementById('btnToggleFlowDeck');
+  const btnSnapDiff = document.getElementById('btnSnapshotDiff');
+  const btnShortcut = document.getElementById('btnShortcutLegend');
+  const btnCloseShortcut = document.getElementById('btnCloseShortcutModal');
+  const shortcutModal = document.getElementById('shortcutModal');
+
+  if (btnDensCompact) btnDensCompact.addEventListener('click', () => applyWorkspaceDensity('compact'));
+  if (btnDensBal) btnDensBal.addEventListener('click', () => applyWorkspaceDensity('comfortable'));
+  if (btnDensSpace) btnDensSpace.addEventListener('click', () => applyWorkspaceDensity('spacious'));
+  if (btnToggleDeck) btnToggleDeck.addEventListener('click', () => toggleFlowDeckVisibility());
+  if (btnSnapDiff) btnSnapDiff.addEventListener('click', runAndDisplaySnapshotDiff);
+  if (btnShortcut) btnShortcut.addEventListener('click', () => toggleShortcutLegendModal());
+  if (btnCloseShortcut) btnCloseShortcut.addEventListener('click', () => toggleShortcutLegendModal(false));
+  if (shortcutModal) {
+    shortcutModal.addEventListener('click', (e) => {
+      if (e.target.id === 'shortcutModal') toggleShortcutLegendModal(false);
+    });
+  }
+
   // Scoped Keyboard Shortcuts (never hijack text selection inside inputs/textareas)
   document.addEventListener('keydown', (e) => {
     const active = document.activeElement;
@@ -57,6 +86,16 @@ document.addEventListener('DOMContentLoaded', () => {
       } else {
         batchSelectAll();
       }
+    } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'i') {
+      e.preventDefault();
+      batchInvertSelection();
+    } else if (!e.metaKey && !e.ctrlKey && e.key === '?') {
+      e.preventDefault();
+      toggleShortcutLegendModal();
+    } else if (!e.metaKey && !e.ctrlKey && e.key.toLowerCase() === 'r') {
+      loadDevices();
+    } else if (e.key === 'Escape') {
+      toggleShortcutLegendModal(false);
     }
   });
 
@@ -112,7 +151,13 @@ async function loadDevices() {
   try {
     const res = await fetch('/api/devices');
     const data = await res.json();
-    allDevices = data.devices || [];
+    const nextDevices = data.devices || [];
+    if (allDevices.length > 0 && previousScanSnapshot === null) {
+      previousScanSnapshot = allDevices.map(d => ({ ...d }));
+    } else if (nextDevices.length > 0 && previousScanSnapshot === null) {
+      previousScanSnapshot = nextDevices.map(d => ({ ...d }));
+    }
+    allDevices = nextDevices;
 
     // Prune stale device IDs on refresh without polluting selection undo history
     const liveIds = new Set(allDevices.map(d => d.id));
@@ -981,4 +1026,88 @@ async function runOneClickDiagnosticsSweep() {
       statusEl.textContent = `[HALTED] Diagnostics sweep failed: ${err.message}`;
     }
   }
+}
+
+// --- NextWave 13.0 Workspace Presets, Shortcut Legend & Snapshot Diff ---
+
+function applyWorkspaceDensity(mode, persist = true) {
+  const valid = ['compact', 'comfortable', 'spacious'].includes(mode) ? mode : 'comfortable';
+  document.body.classList.remove('density-compact', 'density-comfortable', 'density-spacious');
+  document.body.classList.add(`density-${valid}`);
+
+  const map = {
+    compact: document.getElementById('btnDensityCompact'),
+    comfortable: document.getElementById('btnDensityBalanced'),
+    spacious: document.getElementById('btnDensitySpacious')
+  };
+  Object.entries(map).forEach(([k, btn]) => {
+    if (btn) btn.classList.toggle('active', k === valid);
+  });
+
+  if (persist) {
+    localStorage.setItem('omnidriver_density_v1', valid);
+  }
+}
+
+function toggleFlowDeckVisibility(forceCollapsed = null) {
+  const deck = document.getElementById('oneClickFlowDeck');
+  const btn = document.getElementById('btnToggleFlowDeck');
+  if (!deck) return;
+  const collapse = forceCollapsed === null ? !deck.classList.contains('deck-collapsed') : Boolean(forceCollapsed);
+  deck.classList.toggle('deck-collapsed', collapse);
+  if (btn) {
+    btn.textContent = collapse ? 'Show 1-Click Details' : 'Hide 1-Click Details';
+  }
+  localStorage.setItem('omnidriver_flowdeck_v1', collapse ? 'collapsed' : 'expanded');
+}
+
+function toggleShortcutLegendModal(forceState = null) {
+  const modal = document.getElementById('shortcutModal');
+  if (!modal) return;
+  const open = forceState === null ? !modal.classList.contains('open') : Boolean(forceState);
+  modal.classList.toggle('open', open);
+  modal.setAttribute('aria-hidden', open ? 'false' : 'true');
+}
+
+function computeDeviceSnapshotDiff(prevDevices, currDevices) {
+  const prev = Array.isArray(prevDevices) ? prevDevices : [];
+  const curr = Array.isArray(currDevices) ? currDevices : [];
+  const keyOf = (d) => String((d && (d.id || d.deviceId || d.name)) || '');
+  const sigOf = (d) => `${Boolean(d && d.hasError)}|${Boolean(d && d.isFallback)}|${String((d && d.status) || '')}|${String((d && d.driverName) || '')}`;
+
+  const prevMap = new Map(prev.map(d => [keyOf(d), d]).filter(([k]) => Boolean(k)));
+  const currMap = new Map(curr.map(d => [keyOf(d), d]).filter(([k]) => Boolean(k)));
+  const added = [];
+  const removed = [];
+  const changed = [];
+  let unchanged = 0;
+
+  for (const [k, d] of currMap.entries()) {
+    if (!prevMap.has(k)) added.push(d);
+    else if (sigOf(prevMap.get(k)) !== sigOf(d)) changed.push({ key: k, before: prevMap.get(k), after: d });
+    else unchanged += 1;
+  }
+  for (const [k, d] of prevMap.entries()) {
+    if (!currMap.has(k)) removed.push(d);
+  }
+
+  return {
+    added,
+    removed,
+    changed,
+    unchanged,
+    summary: `Snapshot Diff: +${added.length} added, -${removed.length} removed, ${changed.length} changed, ${unchanged} unchanged.`
+  };
+}
+
+function runAndDisplaySnapshotDiff() {
+  const banner = document.getElementById('snapshotDiffBanner');
+  if (!previousScanSnapshot) {
+    previousScanSnapshot = allDevices.map(d => ({ ...d }));
+    if (banner) banner.textContent = `Captured baseline snapshot (${previousScanSnapshot.length} device(s)). Rescan and click Snapshot Diff to compare.`;
+    return;
+  }
+  const diff = computeDeviceSnapshotDiff(previousScanSnapshot, allDevices);
+  if (banner) banner.textContent = diff.summary;
+  previousScanSnapshot = allDevices.map(d => ({ ...d }));
 }

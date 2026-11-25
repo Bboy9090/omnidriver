@@ -1368,9 +1368,70 @@ if (require.main === module) {
   });
 }
 
+function diffDeviceSnapshots(previousDevices, currentDevices) {
+  const prev = Array.isArray(previousDevices) ? previousDevices : [];
+  const curr = Array.isArray(currentDevices) ? currentDevices : [];
+  const keyOf = (d) => String((d && (d.id || d.deviceId || d.name)) || '');
+  const statusOf = (d) => ({
+    hasError: Boolean(d && d.hasError),
+    isFallback: Boolean(d && d.isFallback),
+    status: String((d && d.status) || ''),
+    driverName: String((d && d.driverName) || ''),
+  });
+
+  const prevMap = new Map();
+  for (const item of prev) {
+    const k = keyOf(item);
+    if (k) prevMap.set(k, item);
+  }
+  const currMap = new Map();
+  for (const item of curr) {
+    const k = keyOf(item);
+    if (k) currMap.set(k, item);
+  }
+
+  const added = [];
+  const removed = [];
+  const statusChanged = [];
+  let unchangedCount = 0;
+
+  for (const [k, item] of currMap.entries()) {
+    if (!prevMap.has(k)) {
+      added.push(item);
+    } else {
+      const a = statusOf(prevMap.get(k));
+      const b = statusOf(item);
+      if (
+        a.hasError !== b.hasError ||
+        a.isFallback !== b.isFallback ||
+        a.status !== b.status ||
+        a.driverName !== b.driverName
+      ) {
+        statusChanged.push({ key: k, before: a, after: b, device: item });
+      } else {
+        unchangedCount += 1;
+      }
+    }
+  }
+  for (const [k, item] of prevMap.entries()) {
+    if (!currMap.has(k)) {
+      removed.push(item);
+    }
+  }
+
+  return {
+    added,
+    removed,
+    statusChanged,
+    unchangedCount,
+    summary: `+${added.length} added, -${removed.length} removed, ${statusChanged.length} changed, ${unchangedCount} unchanged`,
+  };
+}
+
 module.exports = {
   server,
   detectPhoneMode,
+  diffDeviceSnapshots,
   isAllowedLoopbackHost,
   isAllowedLoopbackOrigin,
   isValidDeviceId,

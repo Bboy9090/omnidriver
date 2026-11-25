@@ -12,6 +12,7 @@ const { execFileSync } = require('child_process');
 const {
   server,
   detectPhoneMode,
+  diffDeviceSnapshots,
   isAllowedLoopbackHost,
   isAllowedLoopbackOrigin,
   isValidDeviceId,
@@ -247,12 +248,46 @@ async function main() {
       'batchInvertSelection',
       'batchUndoSelection',
       'exportSelectedDevicesJSON',
-      'runOneClickDiagnosticsSweep'
+      'runOneClickDiagnosticsSweep',
+      'applyWorkspaceDensity',
+      'toggleShortcutLegendModal',
+      'computeDeviceSnapshotDiff'
     ]) {
-      assert.ok(appJsRes.body.includes(fnName), `app.js missing NextWave 10.0 handler ${fnName}`);
+      assert.ok(appJsRes.body.includes(fnName), `app.js missing handler ${fnName}`);
     }
 
-    console.log(`  ✓ Live HTTP server (127.0.0.1:${port}) passed 22 endpoint/static/CSRF/CSP/GUI contract checks.`);
+    // 9. NextWave 13.0 Workspace Presets, Shortcut Legend HUD & Snapshot Diff Comparator
+    for (const nw13Id of [
+      'btnDensityCompact',
+      'btnDensityBalanced',
+      'btnDensitySpacious',
+      'btnToggleFlowDeck',
+      'btnSnapshotDiff',
+      'btnShortcutLegend',
+      'shortcutModal',
+      'snapshotDiffBanner'
+    ]) {
+      assert.ok(rootRes.body.includes(nw13Id), `index.html missing NextWave 13.0 id=${nw13Id}`);
+    }
+
+    const diffCheck = diffDeviceSnapshots(
+      [
+        { id: 'dev-1', name: 'Trackpad', hasError: false, isFallback: false, status: 'OK', driverName: 'AmtPtpDevice.inf' },
+        { id: 'dev-2', name: 'RemovedCam', hasError: false, isFallback: true, status: 'WARN', driverName: 'Generic' },
+        { id: 'dev-3', name: 'Unchanged', hasError: false, isFallback: false, status: 'OK', driverName: 'HID' }
+      ],
+      [
+        { id: 'dev-1', name: 'Trackpad', hasError: true, isFallback: false, status: 'Code 28', driverName: 'AmtPtpDevice.inf' },
+        { id: 'dev-3', name: 'Unchanged', hasError: false, isFallback: false, status: 'OK', driverName: 'HID' },
+        { id: 'dev-4', name: 'Android Fastboot', hasError: false, isFallback: false, status: 'OK', driverName: 'WinUSB' }
+      ]
+    );
+    assert.strictEqual(diffCheck.added.length, 1);
+    assert.strictEqual(diffCheck.removed.length, 1);
+    assert.strictEqual(diffCheck.statusChanged.length, 1);
+    assert.strictEqual(diffCheck.unchangedCount, 1);
+
+    console.log(`  ✓ Live HTTP server (127.0.0.1:${port}) passed 34 endpoint/static/CSRF/CSP/GUI contract checks.`);
   } finally {
     try { fs.unlinkSync(tempSymlinkPath); } catch (e) {}
     try { fs.unlinkSync(tempDisallowedPath); } catch (e) {}

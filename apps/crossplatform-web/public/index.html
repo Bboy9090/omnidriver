@@ -79,11 +79,22 @@
           <input type="checkbox" id="chkDryRunFlow">
           <span>Dry-Run Preview</span>
         </label>
+        <div class="workspace-preset-group" role="group" aria-label="Workspace Density Presets">
+          <button id="btnDensityCompact" class="batch-btn" type="button">Compact</button>
+          <button id="btnDensityBalanced" class="batch-btn active" type="button">Balanced</button>
+          <button id="btnDensitySpacious" class="batch-btn" type="button">Spacious</button>
+        </div>
+        <button id="btnToggleFlowDeck" class="batch-btn" type="button">Hide 1-Click Details</button>
+        <button id="btnSnapshotDiff" class="batch-btn batch-smart" type="button">Snapshot Diff</button>
+        <button id="btnShortcutLegend" class="batch-btn" type="button">Shortcuts (?)</button>
       </div>
       <div class="oneclick-status" id="oneClickStatus" role="status" aria-live="polite">
         Ready — Run 1-click sweep or preview steps safely before live execution.
       </div>
     </section>
+    <div class="snapshot-diff-banner" id="snapshotDiffBanner" role="status" aria-live="polite">
+      Snapshot baseline captured on first scan — click Snapshot Diff after rescanning to inspect hardware deltas.
+    </div>
 
     <section class="metrics-grid">
       <div class="metric-card cyan">
@@ -445,6 +456,24 @@
           <div class="radar-spinner"></div>
           <p>Loading test point guidance...</p>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Keyboard Shortcut Legend HUD Modal (NextWave 13.0) -->
+  <div id="shortcutModal" class="modal-backdrop shortcut-modal-backdrop" aria-hidden="true" role="dialog" aria-label="Keyboard Shortcuts Legend">
+    <div class="modal-dialog shortcut-modal">
+      <div class="modal-header">
+        <h3>⌨️ OmniDriver Keyboard Shortcuts Legend</h3>
+        <button id="btnCloseShortcutModal" class="modal-close-btn" type="button" aria-label="Close Shortcuts Modal">&times;</button>
+      </div>
+      <div class="modal-body shortcut-list">
+        <div class="shortcut-row"><kbd>Cmd/Ctrl + A</kbd><span>Select all visible filtered hardware devices</span></div>
+        <div class="shortcut-row"><kbd>Cmd/Ctrl + Shift + A</kbd><span>Deselect all selected hardware devices</span></div>
+        <div class="shortcut-row"><kbd>Cmd/Ctrl + Shift + I</kbd><span>Invert visible device selection</span></div>
+        <div class="shortcut-row"><kbd>R</kbd><span>Trigger live hardware bus rescan</span></div>
+        <div class="shortcut-row"><kbd>?</kbd><span>Toggle Keyboard Shortcuts Legend HUD</span></div>
+        <div class="shortcut-row"><kbd>Esc</kbd><span>Close active modal dialog</span></div>
       </div>
     </div>
   </div>

@@ -851,3 +851,87 @@ input:focus-visible {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* NextWave 13.0 Workspace Density Presets, Snapshot Diff & Shortcut Legend HUD */
+.workspace-preset-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(8, 10, 18, 0.55);
+}
+
+.workspace-preset-group .batch-btn.active {
+  background: rgba(0, 240, 255, 0.25);
+  border-color: var(--cyan);
+  color: #ffffff;
+}
+
+.snapshot-diff-banner {
+  margin: 0 20px 10px;
+  padding: 7px 14px;
+  border-radius: 9px;
+  background: rgba(15, 19, 32, 0.85);
+  border: 1px solid rgba(245, 158, 11, 0.32);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.74rem;
+  color: #fde68a;
+}
+
+.oneclick-deck.deck-collapsed .oneclick-status,
+.oneclick-deck.deck-collapsed .dryrun-toggle,
+.oneclick-deck.deck-collapsed #btnOneClickSweep {
+  display: none;
+}
+
+body.density-compact .device-row {
+  padding: 6px 10px;
+}
+body.density-compact .metrics-grid {
+  gap: 8px;
+}
+
+body.density-spacious .device-row {
+  padding: 15px 16px;
+}
+body.density-spacious .metrics-grid {
+  gap: 18px;
+}
+
+.shortcut-modal-backdrop {
+  display: none;
+}
+.shortcut-modal-backdrop.open {
+  display: flex;
+}
+.shortcut-modal {
+  max-width: 560px;
+}
+.shortcut-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.shortcut-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: rgba(12, 16, 28, 0.78);
+  border: 1px solid var(--border-subtle);
+  font-size: 0.82rem;
+}
+.shortcut-row kbd {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.76rem;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: rgba(0, 240, 255, 0.16);
+  color: var(--cyan);
+  border: 1px solid rgba(0, 240, 255, 0.35);
+}
