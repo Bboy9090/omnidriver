@@ -222,7 +222,37 @@ async function main() {
     const fixJson = JSON.parse(validSameOriginRes.body);
     assert.strictEqual(fixJson.success, true);
 
-    console.log(`  ✓ Live HTTP server (127.0.0.1:${port}) passed 16 endpoint/static/CSRF/CSP security checks.`);
+    // 8. NextWave 10.0 Batch Selection Toolbar, 1-Click Auto Flow Deck & Honest Default Telemetry
+    for (const controlId of [
+      'btnSelectAll',
+      'btnDeselectAll',
+      'btnInvertSelection',
+      'btnUndoSelection',
+      'btnSelectAttention',
+      'btnSelectPhones',
+      'btnExportSelectedJson',
+      'btnOneClickSweep',
+      'chkDryRunFlow'
+    ]) {
+      assert.ok(rootRes.body.includes(controlId), `index.html missing control id=${controlId}`);
+    }
+    assert.ok(!rootRes.body.includes('Google Cloud Sync: Active'), 'index.html must not hardcode static Google Cloud Sync Active claim');
+    assert.ok(rootRes.body.includes('Local Diagnostics Mode'), 'index.html must default to Local Diagnostics Mode');
+
+    const appJsRes = await httpRequest(port, '/app.js');
+    assert.strictEqual(appJsRes.status, 200);
+    for (const fnName of [
+      'batchSelectAll',
+      'batchDeselectAll',
+      'batchInvertSelection',
+      'batchUndoSelection',
+      'exportSelectedDevicesJSON',
+      'runOneClickDiagnosticsSweep'
+    ]) {
+      assert.ok(appJsRes.body.includes(fnName), `app.js missing NextWave 10.0 handler ${fnName}`);
+    }
+
+    console.log(`  ✓ Live HTTP server (127.0.0.1:${port}) passed 22 endpoint/static/CSRF/CSP/GUI contract checks.`);
   } finally {
     try { fs.unlinkSync(tempSymlinkPath); } catch (e) {}
     try { fs.unlinkSync(tempDisallowedPath); } catch (e) {}

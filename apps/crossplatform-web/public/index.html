@@ -32,17 +32,17 @@
       <div class="system-telemetry-pill">
         <div class="pill-item">
           <span class="dot active"></span>
-          <span id="osBadge">Windows x64</span>
+          <span id="osBadge">Detecting Host OS...</span>
         </div>
         <div class="pill-divider"></div>
         <div class="pill-item">
           <span class="cloud-icon">☁️</span>
-          <span id="cloudStatus">Google Cloud Sync: Active</span>
+          <span id="cloudStatus">Local Diagnostics Mode</span>
         </div>
         <div class="pill-divider"></div>
         <div class="pill-item">
           <span class="shield-icon">🛡️</span>
-          <span>WHQL Verified</span>
+          <span>Signed Catalog Mode</span>
         </div>
       </div>
 
@@ -69,6 +69,22 @@
     </header>
 
     <!-- Telemetry Metric Cards -->
+    <section class="oneclick-deck" id="oneClickFlowDeck" aria-label="Auto One-Click Diagnostics Flow Deck">
+      <div class="oneclick-deck-left">
+        <span class="oneclick-kicker">AUTO 1-CLICK FLOWS</span>
+        <button id="btnOneClickSweep" class="btn btn-cyan batch-flow-btn" type="button">
+          ⚡ 1-Click Full Hardware Rescan & Diagnostics Sweep
+        </button>
+        <label class="dryrun-toggle" for="chkDryRunFlow">
+          <input type="checkbox" id="chkDryRunFlow">
+          <span>Dry-Run Preview</span>
+        </label>
+      </div>
+      <div class="oneclick-status" id="oneClickStatus" role="status" aria-live="polite">
+        Ready — Run 1-click sweep or preview steps safely before live execution.
+      </div>
+    </section>
+
     <section class="metrics-grid">
       <div class="metric-card cyan">
         <div class="metric-header">
@@ -127,6 +143,17 @@
           </div>
         </div>
 
+        <div class="batch-toolbar" id="batchSelectionToolbar" role="toolbar" aria-label="Device Batch Selection Controls">
+          <span class="batch-count-pill" id="batchSelectedBadge">0 / 0 selected</span>
+          <button type="button" class="batch-btn" id="btnSelectAll" title="Select all visible filtered devices (Cmd/Ctrl+A)">Select All</button>
+          <button type="button" class="batch-btn" id="btnDeselectAll" title="Clear selection (Cmd/Ctrl+Shift+A)">Deselect All</button>
+          <button type="button" class="batch-btn" id="btnInvertSelection">Invert</button>
+          <button type="button" class="batch-btn" id="btnUndoSelection">Undo Sel.</button>
+          <button type="button" class="batch-btn batch-smart" id="btnSelectAttention">Select Attention</button>
+          <button type="button" class="batch-btn batch-smart" id="btnSelectPhones">Select Phones</button>
+          <button type="button" class="batch-btn batch-apply" id="btnExportSelectedJson">Export Selected JSON</button>
+        </div>
+
         <div class="device-list-container" id="deviceList">
           <div class="loading-state">
             <div class="radar-spinner"></div>
@@ -161,7 +188,7 @@
         <span>🌐 <strong>Cross-Platform Universal Architecture:</strong> Native Windows (PnP/CIM) • Linux (udev/lspci) • macOS (IOKit)</span>
       </div>
       <div class="footer-right">
-        <span>Powered by <strong>Google Cloud</strong> (Analytics 4 • GCS Vault • Gemini AI Driver Engine)</span>
+        <span><strong>OmniDriver</strong> Local Hardware Diagnostics & Driver Matcher</span>
       </div>
     </footer>
 

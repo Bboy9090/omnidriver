@@ -1,6 +1,10 @@
 let allDevices = [];
 let selectedDevice = null;
 let currentCategory = 'all';
+let currentSystemInfo = {};
+let selectedDeviceIds = new Set();
+let selectionUndoStack = [];
+let lastFilteredDevices = [];
 
 document.addEventListener('DOMContentLoaded', () => {
   initSystem();
@@ -16,6 +20,45 @@ document.addEventListener('DOMContentLoaded', () => {
   if (btnCloseTP) btnCloseTP.addEventListener('click', closeTestPointGuide);
   document.getElementById('btnRescan').addEventListener('click', loadDevices);
   document.getElementById('btnGoogleSync').addEventListener('click', syncGoogleCloud);
+
+  // Batch Selection & Auto 1-Click Flow Controls (NextWave 10.0)
+  const btnSelectAll = document.getElementById('btnSelectAll');
+  const btnDeselectAll = document.getElementById('btnDeselectAll');
+  const btnInvert = document.getElementById('btnInvertSelection');
+  const btnUndoSel = document.getElementById('btnUndoSelection');
+  const btnSelAttn = document.getElementById('btnSelectAttention');
+  const btnSelPhones = document.getElementById('btnSelectPhones');
+  const btnExportJson = document.getElementById('btnExportSelectedJson');
+  const btnOneClick = document.getElementById('btnOneClickSweep');
+
+  if (btnSelectAll) btnSelectAll.addEventListener('click', batchSelectAll);
+  if (btnDeselectAll) btnDeselectAll.addEventListener('click', batchDeselectAll);
+  if (btnInvert) btnInvert.addEventListener('click', batchInvertSelection);
+  if (btnUndoSel) btnUndoSel.addEventListener('click', batchUndoSelection);
+  if (btnSelAttn) btnSelAttn.addEventListener('click', () => batchSelectSmart('attention'));
+  if (btnSelPhones) btnSelPhones.addEventListener('click', () => batchSelectSmart('phone'));
+  if (btnExportJson) btnExportJson.addEventListener('click', exportSelectedDevicesJSON);
+  if (btnOneClick) btnOneClick.addEventListener('click', runOneClickDiagnosticsSweep);
+
+  // Scoped Keyboard Shortcuts (never hijack text selection inside inputs/textareas)
+  document.addEventListener('keydown', (e) => {
+    const active = document.activeElement;
+    const isEditable = active && (
+      active.tagName === 'INPUT' ||
+      active.tagName === 'TEXTAREA' ||
+      active.tagName === 'SELECT' ||
+      active.isContentEditable
+    );
+    if (isEditable) return;
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a') {
+      e.preventDefault();
+      if (e.shiftKey) {
+        batchDeselectAll();
+      } else {
+        batchSelectAll();
+      }
+    }
+  });
 
   // Close modals when clicking on backdrop
   document.getElementById('phoneModal').addEventListener('click', (e) => {
@@ -52,6 +95,7 @@ async function initSystem() {
   try {
     const res = await fetch('/api/system');
     const data = await res.json();
+    currentSystemInfo = data || {};
     document.getElementById('osBadge').textContent = `${data.platform.toUpperCase()} (${data.model || 'PC'})`;
   } catch (e) {}
 }
@@ -69,6 +113,10 @@ async function loadDevices() {
     const res = await fetch('/api/devices');
     const data = await res.json();
     allDevices = data.devices || [];
+
+    // Prune stale device IDs on refresh without polluting selection undo history
+    const liveIds = new Set(allDevices.map(d => d.id));
+    selectedDeviceIds = new Set([...selectedDeviceIds].filter(id => liveIds.has(id)));
 
     // Update Counts & Metrics
     const total = data.summary.total || allDevices.length;
@@ -132,13 +180,19 @@ function renderDeviceList(query = '') {
   });
 
   if (filtered.length === 0) {
+    lastFilteredDevices = [];
+    updateBatchToolbarUI();
     container.innerHTML = `<p style="padding: 30px; text-align: center; color: var(--text-muted);">No devices match current filter.</p>`;
     return;
   }
 
+  lastFilteredDevices = filtered;
+  updateBatchToolbarUI();
+
   filtered.forEach(d => {
     const row = document.createElement('div');
-    row.className = `device-row ${selectedDevice && selectedDevice.id === d.id ? 'selected' : ''}`;
+    const isBatchPicked = selectedDeviceIds.has(d.id);
+    row.className = `device-row ${selectedDevice && selectedDevice.id === d.id ? 'selected' : ''} ${isBatchPicked ? 'batch-picked' : ''}`;
     
     let badgeClass = 'badge-ok';
     let badgeText = d.status;
@@ -179,6 +233,9 @@ function renderDeviceList(query = '') {
     }
 
     row.innerHTML = `
+      <div class="dev-check-wrap">
+        <input type="checkbox" class="dev-select-cb" aria-label="Select ${escapeHtml(d.name)}" ${isBatchPicked ? 'checked' : ''}>
+      </div>
       <div class="dev-main">
         <span class="dev-name">${escapeHtml(d.name)}</span>
         <span class="dev-id">${escapeHtml(d.primaryHwId || d.deviceId)}</span>
@@ -187,6 +244,12 @@ function renderDeviceList(query = '') {
         <span class="dev-status-badge ${badgeClass}">${escapeHtml(badgeText)}</span>
       </div>
     `;
+
+    const cb = row.querySelector('.dev-select-cb');
+    if (cb) {
+      cb.addEventListener('click', (e) => e.stopPropagation());
+      cb.addEventListener('change', () => toggleDeviceSelection(d.id));
+    }
 
     row.addEventListener('click', () => {
       document.querySelectorAll('.device-row').forEach(r => r.classList.remove('selected'));
@@ -779,5 +842,143 @@ async function saveAppleConfig() {
     alert('Apple Developer credentials saved to vault successfully!');
   } catch (err) {
     alert('Error saving credentials: ' + err.message);
+  }
+}
+
+// --- NextWave 10.0 Batch Selection & 1-Click Auto Flow Engine ---
+
+function pushSelectionUndo() {
+  selectionUndoStack.push(new Set(selectedDeviceIds));
+  if (selectionUndoStack.length > 20) selectionUndoStack.shift();
+}
+
+function updateBatchToolbarUI() {
+  const badge = document.getElementById('batchSelectedBadge');
+  const visibleCount = lastFilteredDevices.length;
+  const visibleSelectedCount = lastFilteredDevices.filter(d => selectedDeviceIds.has(d.id)).length;
+  if (badge) {
+    badge.textContent = `${selectedDeviceIds.size} selected (${visibleSelectedCount}/${visibleCount} shown)`;
+  }
+  const btnSelectAll = document.getElementById('btnSelectAll');
+  const btnDeselectAll = document.getElementById('btnDeselectAll');
+  const btnInvert = document.getElementById('btnInvertSelection');
+  const btnUndo = document.getElementById('btnUndoSelection');
+  const btnExport = document.getElementById('btnExportSelectedJson');
+
+  if (btnSelectAll) btnSelectAll.disabled = visibleCount === 0 || visibleSelectedCount === visibleCount;
+  if (btnDeselectAll) btnDeselectAll.disabled = selectedDeviceIds.size === 0;
+  if (btnInvert) btnInvert.disabled = visibleCount === 0;
+  if (btnUndo) btnUndo.disabled = selectionUndoStack.length === 0;
+  if (btnExport) {
+    btnExport.disabled = selectedDeviceIds.size === 0;
+    btnExport.textContent = `Export Selected JSON (${selectedDeviceIds.size})`;
+  }
+}
+
+function toggleDeviceSelection(deviceId) {
+  pushSelectionUndo();
+  if (selectedDeviceIds.has(deviceId)) {
+    selectedDeviceIds.delete(deviceId);
+  } else {
+    selectedDeviceIds.add(deviceId);
+  }
+  renderDeviceList(document.getElementById('searchInput').value);
+}
+
+function batchSelectAll() {
+  if (lastFilteredDevices.length === 0) return;
+  pushSelectionUndo();
+  lastFilteredDevices.forEach(d => selectedDeviceIds.add(d.id));
+  renderDeviceList(document.getElementById('searchInput').value);
+}
+
+function batchDeselectAll() {
+  if (selectedDeviceIds.size === 0) return;
+  pushSelectionUndo();
+  selectedDeviceIds.clear();
+  renderDeviceList(document.getElementById('searchInput').value);
+}
+
+function batchInvertSelection() {
+  if (lastFilteredDevices.length === 0) return;
+  pushSelectionUndo();
+  lastFilteredDevices.forEach(d => {
+    if (selectedDeviceIds.has(d.id)) {
+      selectedDeviceIds.delete(d.id);
+    } else {
+      selectedDeviceIds.add(d.id);
+    }
+  });
+  renderDeviceList(document.getElementById('searchInput').value);
+}
+
+function batchSelectSmart(mode) {
+  pushSelectionUndo();
+  const matching = allDevices.filter(d => {
+    if (mode === 'attention') return Boolean(d.hasError || d.isFallback);
+    if (mode === 'phone') return Boolean(d.isPhone);
+    return false;
+  });
+  selectedDeviceIds = new Set(matching.map(d => d.id));
+  renderDeviceList(document.getElementById('searchInput').value);
+}
+
+function batchUndoSelection() {
+  if (selectionUndoStack.length === 0) return;
+  selectedDeviceIds = selectionUndoStack.pop();
+  renderDeviceList(document.getElementById('searchInput').value);
+}
+
+function exportSelectedDevicesJSON() {
+  const chosen = allDevices.filter(d => selectedDeviceIds.has(d.id));
+  if (chosen.length === 0) return;
+  const report = {
+    schema: 'omnidriver.selected-hardware-report.v1',
+    exportedAtISO8601: new Date().toISOString(),
+    host: currentSystemInfo,
+    selectedCount: chosen.length,
+    devices: chosen
+  };
+  const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `OmniDriver_SelectedHardware_${chosen.length}.json`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+  const statusEl = document.getElementById('oneClickStatus');
+  if (statusEl) {
+    statusEl.textContent = `Exported ${chosen.length} selected hardware node(s) to ${a.download}.`;
+  }
+}
+
+async function runOneClickDiagnosticsSweep() {
+  const statusEl = document.getElementById('oneClickStatus');
+  const dryRunEl = document.getElementById('chkDryRunFlow');
+  const isDryRun = Boolean(dryRunEl && dryRunEl.checked);
+
+  if (isDryRun) {
+    if (statusEl) {
+      statusEl.textContent = '[DRY-RUN PREVIEW] Would execute 3 steps: (1) GET /api/system host check -> (2) GET /api/devices hardware rescan -> (3) conflict & phone audit. Zero mutations.';
+    }
+    return;
+  }
+
+  try {
+    if (statusEl) statusEl.textContent = '[1/3] Checking host platform (/api/system)...';
+    await initSystem();
+    if (statusEl) statusEl.textContent = '[2/3] Running hardware rescan (/api/devices)...';
+    await loadDevices();
+    const attentionCount = allDevices.filter(d => d.hasError || d.isFallback).length;
+    const phoneCount = allDevices.filter(d => d.isPhone).length;
+    if (statusEl) {
+      statusEl.textContent = `[3/3 COMPLETE] ${allDevices.length} devices indexed (${attentionCount} need attention, ${phoneCount} mobile target(s)).`;
+    }
+  } catch (err) {
+    if (statusEl) {
+      statusEl.textContent = `[HALTED] Diagnostics sweep failed: ${err.message}`;
+    }
   }
 }
