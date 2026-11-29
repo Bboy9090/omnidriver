@@ -21,6 +21,17 @@ jobs:
       - name: Setup MSBuild
         uses: microsoft/setup-msbuild@v2
 
+      - name: Add Roslyn C# compiler to PATH
+        shell: pwsh
+        run: |
+          # csc is not on PATH on windows-latest; setup-msbuild only adds MSBuild.
+          # Use Visual Studio's Roslyn csc (the legacy .NET Framework csc only supports C# 5).
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $csc = & $vswhere -latest -products * -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Roslyn\csc.exe' | Select-Object -First 1
+          if (-not $csc -or -not (Test-Path $csc)) { throw "Roslyn csc.exe not found via vswhere" }
+          Write-Output "Using $csc"
+          Split-Path $csc | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
       - name: Compile Windows Executables
         working-directory: apps/windows-desktop
         run: |
