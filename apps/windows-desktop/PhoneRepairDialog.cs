@@ -113,7 +113,7 @@ namespace OmniDriver
 
             var lblSubtitle = new Label
             {
-                Text = "Snapdragon 9008 EDL Firehose • MediaTek BROM Auto-Catch • Samsung Odin/FRP • Real-Time Handshake Guardian",
+                Text = "Snapdragon 9008 EDL Firehose • MediaTek BROM Auto-Catch • Samsung Odin • Real-Time Handshake Guardian",
                 Font = new Font("Segoe UI", 9f),
                 ForeColor = TextMuted,
                 Dock = DockStyle.Top,
@@ -308,7 +308,7 @@ namespace OmniDriver
             presetCards.Add(CreatePresetCard(
                 "Samsung Odin / FRP",
                 "CDC Composite & Modem",
-                "Binds Samsung Mobile USB Composite & Modem for SamFwTool FRP & Odin.",
+                "Binds Samsung Mobile USB Composite & Modem for Odin-compatible firmware restore tools.",
                 AccentGreen,
                 "⚡ Route Samsung Modem",
                 (s, e) => RunAction("Samsung Mobile USB", () => DriverInstaller.RouteSamsungDriver(AppendLog))
@@ -681,7 +681,7 @@ namespace OmniDriver
 
             var lblM = new Label
             {
-                Text = "DFU & PwnDFU Exploit",
+                Text = "DFU USB Driver",
                 Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
                 ForeColor = TextPrimary,
                 Dock = DockStyle.Top,
@@ -712,7 +712,7 @@ namespace OmniDriver
 
             var btnPwn = new Button
             {
-                Text = "⚡ PwnDFU (libusbK)",
+                Text = "⚡ DFU driver (libusbK)",
                 BackColor = Color.FromArgb(255, 120, 180),
                 ForeColor = Color.Black,
                 Font = new Font("Segoe UI", 8f, FontStyle.Bold),
@@ -722,14 +722,14 @@ namespace OmniDriver
                 Cursor = Cursors.Hand
             };
             btnPwn.FlatAppearance.BorderSize = 0;
-            btnPwn.Click += (s, e) => RunAction("Apple PwnDFU (libusbK)", () => DriverInstaller.ToggleAppleDriver(true, AppendLog));
+            btnPwn.Click += (s, e) => RunAction("Apple DFU driver (libusbK)", () => DriverInstaller.ToggleAppleDriver(true, AppendLog));
 
             btnPanel.Controls.Add(btnPwn);
             btnPanel.Controls.Add(btnNorm);
 
             var lblD = new Label
             {
-                Text = "Switch DFU vs PwnDFU for checkm8 exploits & SamFwTool.",
+                Text = "Switch the DFU-mode USB driver binding (driver only; no exploit or bypass).",
                 Font = new Font("Segoe UI", 8.25f),
                 ForeColor = TextMuted,
                 Dock = DockStyle.Fill

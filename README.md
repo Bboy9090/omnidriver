@@ -82,7 +82,7 @@ OmniDriver automatically parses USB descriptors to identify mobile devices in se
 | **Google / Android** | Fastboot | `0x18D1` | `0xD00D` | Android bootloader flashing mode |
 | **Google / Android** | ADB Interface | `0x18D1` | `0x4EE7` | Android Debug Bridge daemon active |
 | **Qualcomm** | EDL Mode | `0x05C6` | `0x9008` | Emergency Download mode (Firehose programmer) |
-| **MediaTek** | Preloader / BROM | `0x0E8D` | `0x0003` | MTK USB VCOM port for SP Flash Tool / bypass |
+| **MediaTek** | Preloader / BROM | `0x0E8D` | `0x0003` | MTK USB VCOM port for SP Flash Tool (driver binding only) |
 | **Samsung** | Download / Odin | `0x04E8` | `0x685D` | Samsung Odin protocol download mode |
 
 ---

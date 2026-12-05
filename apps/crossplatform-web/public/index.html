@@ -297,9 +297,9 @@
 
             <!-- Samsung -->
             <div class="phone-card">
-              <span class="phone-card-title">Samsung Odin / FRP</span>
+              <span class="phone-card-title">Samsung Odin</span>
               <span class="phone-card-mode">CDC Composite & Modem</span>
-              <p class="phone-card-desc">Binds Samsung Mobile USB Composite & Modem for SamFwTool FRP & Odin.</p>
+              <p class="phone-card-desc">Binds Samsung Mobile USB Composite & Modem for Odin-compatible firmware restore tools.</p>
               <button class="btn btn-emerald phone-card-btn" onclick="routeFlashingDriver('samsung')">
                 ⚡ Route Samsung Modem
               </button>
@@ -325,13 +325,13 @@
               </button>
             </div>
 
-            <!-- Apple PwnDFU -->
+            <!-- Apple DFU driver (mode id kept as apple_pwndfu for API compatibility) -->
             <div class="phone-card">
-              <span class="phone-card-title">Apple PwnDFU (libusbK)</span>
-              <span class="phone-card-mode">Exploit DFU Mode</span>
-              <p class="phone-card-desc">Routes libusbK for SamFwTool checkm8, Gaster, and PwnDFU exploit bypass.</p>
+              <span class="phone-card-title">Apple DFU (libusbK driver)</span>
+              <span class="phone-card-mode">DFU-mode USB driver</span>
+              <p class="phone-card-desc">Installs a user-supplied libusbK DFU-mode USB driver INF. Driver binding only; OmniDriver performs no exploit or bypass.</p>
               <button class="btn btn-rose phone-card-btn" onclick="routeFlashingDriver('apple_pwndfu')">
-                ⚡ Route PwnDFU
+                ⚡ Route DFU driver
               </button>
             </div>
 

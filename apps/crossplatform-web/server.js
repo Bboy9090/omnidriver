@@ -1209,7 +1209,7 @@ const server = http.createServer((req, res) => {
       precisionTouchpadDriver: fs.existsSync('C:\\Users\\bj90-mbp\\.gemini\\antigravity\\scratch\\amtptp\\drivers\\amd64\\AmtPtpDevice.inf') ? 'WHQL-Signed Verified' : 'Missing',
       bootCampCache: fs.existsSync('C:\\ProgramData\\Apple\\Installer Cache\\Boot Camp 6.1.7748\\BootCamp.msi') ? 'Boot Camp 6.1.7748 Cached' : 'Not Cached',
       appleMobileDeviceDriver: fs.existsSync('C:\\SamFwTool\\data\\drivers\\apple\\x64\\usbaapl64.inf') ? 'usbaapl64.inf Available' : 'Missing',
-      applePwnDfuDriver: fs.existsSync('C:\\SamFwTool\\data\\drivers\\pwndfu\\Apple_Mobile_Device_(DFU_Mode).inf') ? 'PwnDFU libusbK Available' : 'Missing'
+      applePwnDfuDriver: fs.existsSync('C:\\SamFwTool\\data\\drivers\\pwndfu\\Apple_Mobile_Device_(DFU_Mode).inf') ? 'libusbK DFU driver available' : 'Missing'
     };
     return sendJson(res, 200, resources);
   }

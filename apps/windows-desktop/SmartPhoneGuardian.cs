@@ -139,7 +139,7 @@ namespace OmniDriver
                     break;
 
                 case PhonePowerState.SamsungDownload_Odin:
-                    statusMsg = string.Format("📥 SAMSUNG ODIN / FRP DOWNLOAD MODE DETECTED ({0}) - Ready for Odin/SamFw.", dev.Name);
+                    statusMsg = string.Format("📥 SAMSUNG ODIN DOWNLOAD MODE DETECTED ({0}) - Ready for Odin-compatible tools.", dev.Name);
                     Log("[GUARDIAN] " + statusMsg);
                     break;
 

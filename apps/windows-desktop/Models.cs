@@ -21,7 +21,7 @@ namespace OmniDriver
         PoweredOff_Edl9008_Firehose,    // Device is OFF in Qualcomm 9008 EDL (Sahara / Firehose ELF ready)
         PoweredOff_MtkBrom,             // Device is OFF in MediaTek BROM (Handshake 2-3s window)
         PoweredOff_MtkPreloader,        // Device is OFF in MediaTek Preloader VCOM
-        SamsungDownload_Odin,           // Device in Samsung Odin / FRP Download mode (Loke)
+        SamsungDownload_Odin,           // Device in Samsung Odin Download mode (Loke)
         AndroidFastboot,                // Device in Android Fastboot Bootloader
         AppleDfuRecovery,               // Apple DFU or Recovery Mode
         Offline_WaitingForConnection    // Disconnected / Offline
