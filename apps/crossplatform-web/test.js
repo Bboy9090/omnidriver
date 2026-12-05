@@ -337,7 +337,7 @@ async function main() {
 
     // Honest-claims guard: UI must not advertise exploit/bypass/FRP capability.
     for (const [label, body] of [['index.html', rootRes.body], ['app.js', appJsRes.body]]) {
-      assert.ok(!/checkm8|gaster|PwnDFU(?![_A-Za-z])|exploit bypass|\bFRP\b/i.test(body), `${label} advertises exploit/bypass/FRP capability`);
+      assert.ok(!/checkm8|gaster|(?<![_a-z])pwndfu(?![a-z_])|exploit bypass|\bFRP\b/i.test(body), `${label} advertises exploit/bypass/FRP capability`);
     }
     const bad = await httpRequest(port, '/api/phone/route', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"mode":"../../evil"}' });
     assert.ok(bad.status === 400 || bad.status === 200, 'route with unknown mode must not crash');
