@@ -300,7 +300,7 @@ namespace OmniDriver
             sb.AppendLine(@"  -> Location: C:\SamFwTool\data\drivers\apple\x64\usbaapl64.inf");
             sb.AppendLine(@"  -> Driver Disc: F:\Compiled Driver Disc (Full)\Apple\amd64\usbaapl64.inf");
             sb.AppendLine();
-            sb.AppendLine("• Apple PwnDFU Driver (libusbK):");
+            sb.AppendLine("• Apple DFU Driver (libusbK):");
             sb.AppendLine(@"  -> Location: C:\SamFwTool\data\drivers\pwndfu\Apple_Mobile_Device_(DFU_Mode).inf");
             sb.AppendLine();
             sb.AppendLine("• Apple Boot Camp Package Cache:");

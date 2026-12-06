@@ -371,9 +371,9 @@ namespace OmniDriver
                 if (idSearch.Contains("PID_685D") || name.Contains("CDC COMPOSITE") || name.Contains("MODEM"))
                 {
                     item.PowerState = PhonePowerState.SamsungDownload_Odin;
-                    item.FlashingMode = "Samsung Odin / FRP Download Mode (Loke)";
+                    item.FlashingMode = "Samsung Odin Download Mode (Loke)";
                     item.HandshakeWindow = "Persistent Download Mode";
-                    item.RecommendedAction = "Ready for Samsung Odin / SamFwTool FRP flash.";
+                    item.RecommendedAction = "Ready for Samsung Odin-compatible firmware tools.";
                 }
                 else if (idSearch.Contains("PID_6860"))
                 {
@@ -446,7 +446,7 @@ namespace OmniDriver
 
                 if ((item.Service ?? "").ToLowerInvariant().Contains("libusb"))
                 {
-                    item.FlashingConflict = "Latched in PwnDFU (libusbK). 3uTools/iTunes will not recognize device.";
+                    item.FlashingConflict = "Bound to libusbK DFU driver. 3uTools/iTunes will not recognize device.";
                 }
                 return;
             }

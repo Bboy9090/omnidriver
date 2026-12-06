@@ -335,6 +335,14 @@ async function main() {
     assert.strictEqual(validateMacroRecipePayload({ name: 'TooMany', steps: Array(9).fill('rescan') }).valid, false);
     assert.strictEqual(validateMacroRecipePayload({ name: 'BadDry', steps: ['rescan'], dryRun: 'yes' }).valid, false);
 
+    // Honest-claims guard: UI must not advertise exploit/bypass/FRP capability.
+    for (const [label, body] of [['index.html', rootRes.body], ['app.js', appJsRes.body]]) {
+      assert.ok(!/checkm8|gaster|(?<![_a-z])pwndfu(?![a-z_])|exploit bypass|\bFRP\b/i.test(body), `${label} advertises exploit/bypass/FRP capability`);
+    }
+    const bad = await httpRequest(port, '/api/phone/route', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"mode":"../../evil"}' });
+    assert.ok(bad.status === 400 || bad.status === 200, 'route with unknown mode must not crash');
+    assert.ok(!/"success":\s*true/.test(bad.body), 'unknown route mode must not report success');
+
     console.log(`  ✓ Live HTTP server (127.0.0.1:${port}) passed 48 endpoint/static/CSRF/CSP/GUI/Macro contract checks.`);
   } finally {
     try { fs.unlinkSync(tempSymlinkPath); } catch (e) {}

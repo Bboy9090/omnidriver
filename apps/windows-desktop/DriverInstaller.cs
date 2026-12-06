@@ -506,7 +506,7 @@ namespace OmniDriver
             {
                 if (logCallback != null) logCallback("--- SWITCHING APPLE TO PWNDFU (LIBUSBK EXPLOIT MODE) ---");
                 string inf = @"C:\SamFwTool\data\drivers\pwndfu\Apple_Mobile_Device_(DFU_Mode).inf";
-                if (!File.Exists(inf)) return "PwnDFU driver not found at " + inf;
+                if (!File.Exists(inf)) return "libusbK DFU driver not found at " + inf;
                 return InstallDriver(inf, logCallback);
             }
             else
