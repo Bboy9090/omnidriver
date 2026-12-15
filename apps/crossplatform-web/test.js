@@ -77,14 +77,34 @@ async function main() {
   });
   assert.ok(Array.isArray(trackpadMatches) && trackpadMatches.length >= 1, 'Expected at least 1 match');
   assert.ok(trackpadMatches[0].driverName.includes('AmtPtpDevice.inf'));
-  assert.strictEqual(trackpadMatches[0].confidence, 100);
+  // Hardware-ID evidence is classified; it is never a numeric probability.
+  assert.strictEqual(trackpadMatches[0].evidence, 'EXACT_ID_MATCH');
+  assert.strictEqual(trackpadMatches[0].confidence, undefined, 'numeric confidence must not be emitted');
   const dfuMatches = matchDriverForDevice({
     name: 'Apple Mobile Device (DFU)',
     primaryHwId: 'USB\\VID_05AC&PID_1227'
   });
   assert.ok(dfuMatches.length >= 1);
   assert.ok(!JSON.stringify(dfuMatches).toLowerCase().includes('exploit'), 'Unsupported exploit claims must be removed');
+  // Negative controls (added by the OmniDriver matcher-integrity correction).
+  const nameOnly = matchDriverForDevice({ name: 'Generic Touch Pad', primaryHwId: 'USB\\VID_06CB&PID_0001' });
+  assert.ok(nameOnly.length >= 1 && nameOnly.every(m => m.evidence !== 'EXACT_ID_MATCH'), 'name-only trackpad must never be exact');
+  const wifi = matchDriverForDevice({ name: 'Qualcomm Atheros QCA9377 Wireless Adapter', primaryHwId: 'PCI\\VEN_168C&DEV_0042' });
+  assert.ok(wifi.every(m => m.evidence !== 'EXACT_ID_MATCH'), 'unrelated Qualcomm device must not be an exact EDL match');
+  const qcEdl = matchDriverForDevice({ name: 'Qualcomm HS-USB QDLoader 9008', primaryHwId: 'USB\\VID_05C6&PID_9008' });
+  assert.ok(qcEdl.some(m => m.evidence === 'EXACT_ID_MATCH' && m.driverName.includes('qcser.inf')), 'true EDL ID must remain exact');
+  const samsungSsd = matchDriverForDevice({ name: 'Samsung SSD 980 PRO 1TB', primaryHwId: 'SCSI\\DISK&VEN_SAMSUNG' });
+  assert.ok(samsungSsd.every(m => m.evidence === 'NAME_HEURISTIC_CANDIDATE'), 'SSD name must be name-only, not exact');
+  const appleWrongProduct = matchDriverForDevice({ name: 'Apple Keyboard', primaryHwId: 'USB\\VID_05AC&PID_0250' });
+  assert.ok(appleWrongProduct.every(m => m.evidence !== 'EXACT_ID_MATCH'), 'vendor-only Apple ID must not be exact');
+  assert.deepStrictEqual(matchDriverForDevice({}), [], 'empty metadata yields no candidates');
+  for (const m of [...trackpadMatches, ...nameOnly, ...wifi, ...qcEdl, ...samsungSsd, ...appleWrongProduct]) {
+    assert.strictEqual(m.infPath, null, 'no package path may be emitted without verification');
+    assert.strictEqual(m.packageVerification.installationAuthorized, false);
+    assert.ok(!JSON.stringify(m).includes('C:\\\\'), 'no developer-local absolute path may appear');
+  }
   console.log(`  ✓ Matched Trackpad (${trackpadMatches[0].driverName}) & verified honest DFU diagnostic labeling.`);
+  console.log('  ✓ Matcher negative controls: name-only, vendor-only, unrelated and empty inputs are never exact; no paths emitted.');
 
   // 4. Static file path-traversal protection
   console.log('\n[TEST 4] Testing static file path-traversal protection...');
@@ -219,10 +239,13 @@ async function main() {
       headers: { Origin: `http://127.0.0.1:${port}`, 'Content-Type': 'application/json' },
       body: '{}'
     });
-    assert.strictEqual(validSameOriginRes.status, 200);
+    // Same-origin requests pass the CSRF guard, but driver installation is disabled: the
+    // handler must refuse explicitly (409 install_refused) rather than run pnputil.
+    assert.strictEqual(validSameOriginRes.status, 409);
     assert.strictEqual(validSameOriginRes.headers['access-control-allow-origin'], `http://127.0.0.1:${port}`);
     const fixJson = JSON.parse(validSameOriginRes.body);
-    assert.strictEqual(fixJson.success, true);
+    assert.strictEqual(fixJson.success, false);
+    assert.strictEqual(fixJson.action, 'install_refused');
 
     // 8. NextWave 10.0 Batch Selection Toolbar, 1-Click Auto Flow Deck & Honest Default Telemetry
     for (const controlId of [
@@ -340,7 +363,9 @@ async function main() {
       assert.ok(!/checkm8|gaster|(?<![_a-z])pwndfu(?![a-z_])|exploit bypass|\bFRP\b/i.test(body), `${label} advertises exploit/bypass/FRP capability`);
     }
     const bad = await httpRequest(port, '/api/phone/route', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"mode":"../../evil"}' });
-    assert.ok(bad.status === 400 || bad.status === 200, 'route with unknown mode must not crash');
+    // Installation is disabled, so the route refuses explicitly before reading the mode.
+    assert.strictEqual(bad.status, 409, 'route must refuse explicitly, not crash');
+    assert.strictEqual(JSON.parse(bad.body).action, 'install_refused');
     assert.ok(!/"success":\s*true/.test(bad.body), 'unknown route mode must not report success');
 
     console.log(`  ✓ Live HTTP server (127.0.0.1:${port}) passed 48 endpoint/static/CSRF/CSP/GUI/Macro contract checks.`);
