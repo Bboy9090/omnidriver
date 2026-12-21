@@ -472,12 +472,12 @@ function renderMatches(matches, dev) {
     <div class="match-item">
       <div class="match-header">
         <span class="match-name">${escapeHtml(m.driverName)}</span>
-        <span class="confidence-tag">[${m.confidence}% ${m.matchType.split(' ')[0]}]</span>
+        <span class="confidence-tag">[${escapeHtml(m.evidence || m.matchType)}]</span>
       </div>
-      <p style="font-size: 0.8rem; color: var(--cyan);">${escapeHtml(m.provider)} &bull; v${m.version || '1.0'} (${m.date || 'Signed'})</p>
+      <p style="font-size: 0.8rem; color: var(--cyan);">${escapeHtml(m.provider)} &bull; v${m.version || '1.0'} (${m.date || 'date unknown'}) &bull; catalog claim, unverified</p>
       <p class="match-notes">${escapeHtml(m.notes)}</p>
-      <button class="btn btn-emerald" style="margin-top: 6px; width: 100%; justify-content: center;" onclick="installDriver('${escapeHtml(m.infPath)}')">
-        ⚡ 1-Click Install This Driver
+      <button class="btn" disabled style="margin-top: 6px; width: 100%; justify-content: center;" title="Installation is disabled: package not verified">
+        Installation unavailable: package not verified
       </button>
     </div>
   `).join('');

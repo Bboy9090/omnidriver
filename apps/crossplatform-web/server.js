@@ -503,119 +503,129 @@ function scanMacDevices(callback) {
 }
 
 // --- Matching Engine ---
+// Driver installation is disabled in this build. No catalog package is verified
+// (official source, integrity, signature, platform), and no owner authorization
+// workflow exists yet. See AGENTS.md and INTEGRITY_POLICY.md.
+const INSTALL_ENABLED = false;
+function installRefusal(route) {
+  return {
+    success: false,
+    action: 'install_refused',
+    route,
+    error: 'Driver installation is disabled: package provenance, signature and integrity are not verified for this catalog entry.'
+  };
+}
+
+// Evidence classes replace numeric "confidence". A score is not a probability, and a
+// hardware-ID string is not proof that a package is safe, signed or compatible.
+const DRIVER_EVIDENCE = Object.freeze({
+  EXACT_ID_MATCH: 'EXACT_ID_MATCH',
+  COMPATIBLE_ID_MATCH: 'COMPATIBLE_ID_MATCH',
+  VENDOR_FAMILY_CANDIDATE: 'VENDOR_FAMILY_CANDIDATE',
+  NAME_HEURISTIC_CANDIDATE: 'NAME_HEURISTIC_CANDIDATE',
+  INSUFFICIENT_EVIDENCE: 'INSUFFICIENT_EVIDENCE',
+  INCOMPATIBLE: 'INCOMPATIBLE',
+  UNSUPPORTED_PLATFORM: 'UNSUPPORTED_PLATFORM',
+});
+const EVIDENCE_LABEL = Object.freeze({
+  EXACT_ID_MATCH: 'Exact Hardware ID Match',
+  VENDOR_FAMILY_CANDIDATE: 'Vendor Family Candidate',
+  NAME_HEURISTIC_CANDIDATE: 'Name Heuristic Candidate',
+});
+const MATCH_CAVEAT = 'Hardware-ID evidence does not establish OS or architecture compatibility, package integrity, signature validity, package availability or installation safety. Catalog provider, version and date are unverified claims.';
+
+// Catalog rules. `ids` and `vendors` are tested against the hardware ID string.
+// `names` are tested against the device name only and can never produce EXACT_ID_MATCH.
+// Developer-machine file paths are intentionally absent: no package location is trusted here.
+const DRIVER_CATALOG = [
+  {
+    driverName: 'AmtPtpDevice.inf (Mac Precision Touchpad)',
+    provider: 'Bingxing Wang (Microsoft WHQL-Signed)', version: '2021.3979.1.1000', date: '06/02/2021',
+    ids: [/VID_05AC&PID_0340/], vendors: [], names: ['trackpad', 'touch pad'],
+    notes: 'Catalog entry for the Apple internal trackpad (USB\\VID_05AC&PID_0340&MI_02).',
+  },
+  {
+    driverName: 'usb2ser_Vista64.inf / cdc-acm.inf (MediaTek VCOM Port)',
+    provider: 'MediaTek Inc.', version: '1.632.0.0', date: '01/22/2020',
+    ids: [], vendors: [/VID_0E8D/], names: ['mediatek', 'mtk'],
+    notes: 'Catalog entry for MediaTek VCOM ports. VID_0E8D is a vendor identifier and does not identify a flashing mode.',
+  },
+  {
+    driverName: 'qcser.inf (Qualcomm HS-USB QDLoader 9008)',
+    provider: 'Qualcomm Incorporated', version: '2.1.3.1', date: '03/21/2018',
+    ids: [/VID_05C6&PID_9008/], vendors: [/VID_05C6/], names: ['qualcomm', 'qusb_bulk', 'qhsusb'],
+    notes: 'Catalog entry for Qualcomm HS-USB QDLoader 9008 (EDL). Only VID_05C6&PID_9008 identifies the EDL mode; other Qualcomm devices are not EDL devices.',
+  },
+  {
+    driverName: 'SAMSUNG_Android.inf (SAMSUNG Mobile USB Composite)',
+    provider: 'SAMSUNG Electronics Co., Ltd.', version: '2.17.16.0', date: '10/12/2021',
+    ids: [], vendors: [/VID_04E8/], names: ['samsung'],
+    notes: 'Catalog entry for Samsung mobile USB composite devices. VID_04E8 is a vendor identifier shared by many Samsung products.',
+  },
+  {
+    driverName: 'android_winusb.inf (Android Bootloader Interface)',
+    provider: 'Google, Inc.', version: '11.0.0.0', date: '08/28/2020',
+    ids: [], vendors: [/VID_18D1/, /VID_2717/], names: ['fastboot', 'bootloader'],
+    notes: 'Catalog entry for Android fastboot interfaces. Vendor identifiers are not mode-specific.',
+  },
+  {
+    driverName: 'Apple_Mobile_Device_USB_Diagnostic.inf (DFU/Recovery Interface)',
+    provider: 'Apple / libusbK Diagnostic', version: '3.1.0.0', date: '02/10/2022',
+    ids: [/VID_05AC&PID_1227/, /VID_05AC&PID_1281/], vendors: [], names: ['apple mobile'],
+    notes: 'Catalog entry for the Apple DFU/Recovery USB diagnostic interface.',
+  },
+  {
+    driverName: 'usbaapl64.inf (Official Apple Mobile Device)',
+    provider: 'Apple Inc.', version: '486.0.0.0', date: '05/19/2021',
+    ids: [/VID_05AC&PID_1227/, /VID_05AC&PID_1281/], vendors: [], names: ['apple mobile'],
+    notes: 'Catalog entry for the standard Apple Mobile Device driver.',
+  },
+  {
+    driverName: 'applemtp64.inf (Apple Multi-Touch Pro)',
+    provider: 'Apple Inc.', version: '6.1.7800.2', date: '01/08/2020',
+    ids: [], vendors: [/VID_05AC/, /VEN_106B/], names: [],
+    notes: 'Catalog entry for Apple multi-touch interfaces. Vendor identifiers only.',
+  },
+];
+
+function classifyCatalogRule(rule, targetId, devName) {
+  if (rule.ids.some((re) => re.test(targetId))) return DRIVER_EVIDENCE.EXACT_ID_MATCH;
+  if (rule.vendors.some((re) => re.test(targetId))) return DRIVER_EVIDENCE.VENDOR_FAMILY_CANDIDATE;
+  if (rule.names.some((n) => devName.includes(n))) return DRIVER_EVIDENCE.NAME_HEURISTIC_CANDIDATE;
+  return null;
+}
+
 function matchDriverForDevice(dev) {
   const matches = [];
   const targetId = (dev.primaryHwId || dev.deviceId || '').toUpperCase();
   const devName = (dev.name || '').toLowerCase();
 
-  // 1. Built-in MacBook Trackpad Precision Driver Match:
-  if (targetId.includes('0340&MI_02') || targetId.includes('VID_05AC&PID_0340') || devName.includes('trackpad') || devName.includes('touch pad')) {
+  for (const rule of DRIVER_CATALOG) {
+    const evidence = classifyCatalogRule(rule, targetId, devName);
+    if (!evidence) continue;
+    const nameOnlyNote = evidence === DRIVER_EVIDENCE.NAME_HEURISTIC_CANDIDATE
+      ? ' Name-only candidate: the device name does not establish the hardware identity.'
+      : '';
     matches.push({
-      driverName: 'AmtPtpDevice.inf (Mac Precision Touchpad)',
-      provider: 'Bingxing Wang (Microsoft WHQL-Signed)',
-      version: '2021.3979.1.1000',
-      date: '06/02/2021',
-      confidence: 100,
-      matchType: 'Exact Hardware ID Match',
-      infPath: 'C:\\Users\\bj90-mbp\\.gemini\\antigravity\\scratch\\amtptp\\drivers\\amd64\\AmtPtpDevice.inf',
-      notes: 'Matches MacBook Pro 16,1 (2019 T2) Apple Internal Trackpad USB\\VID_05AC&PID_0340&MI_02. Fully enables native Windows Precision Touchpad 2-finger scrolling and multi-touch gestures.'
+      driverName: rule.driverName,
+      provider: rule.provider,
+      version: rule.version,
+      date: rule.date,
+      catalogStatus: 'UNVERIFIED_CATALOG_ENTRY',
+      evidence,
+      matchType: EVIDENCE_LABEL[evidence],
+      infPath: null,
+      packageVerification: {
+        officialSourceConfirmed: 'UNKNOWN',
+        localPackageAvailable: 'UNKNOWN',
+        integrityVerified: 'UNKNOWN',
+        signatureVerified: 'UNKNOWN',
+        platformCompatibility: 'UNKNOWN',
+        installationAuthorized: false,
+      },
+      notes: `${rule.notes}${nameOnlyNote} ${MATCH_CAVEAT}`,
     });
   }
-
-  // 2. MediaTek (MTK) BROM & VCOM Match:
-  if (targetId.includes('VID_0E8D') || devName.includes('mediatek') || devName.includes('mtk')) {
-    matches.push({
-      driverName: 'usb2ser_Vista64.inf / cdc-acm.inf (MediaTek VCOM Port)',
-      provider: 'MediaTek Inc.',
-      version: '1.632.0.0',
-      date: '01/22/2020',
-      confidence: 95,
-      matchType: 'Phone Flashing Protocol Match',
-      infPath: 'F:\\Compiled Driver Disc (Full)\\MTK\\Win6\\usb2ser_Vista64.inf',
-      notes: 'Official signed MediaTek USB VCOM driver for UAT PRO, SP Flash Tool, and SamFwTool. Unlatches libusb filters and binds high-speed COM port.'
-    });
-  }
-
-  // 3. Qualcomm HS-USB QDLoader 9008 (EDL Mode) Match:
-  if (targetId.includes('VID_05C6') || targetId.includes('9008') || targetId.includes('PID_7001') || targetId.includes('QUSB_BULK') || targetId.includes('QHSUSB') || devName.includes('qualcomm') || devName.includes('qusb_bulk') || devName.includes('qhsusb')) {
-    matches.push({
-      driverName: 'qcser.inf (Qualcomm HS-USB QDLoader 9008)',
-      provider: 'Qualcomm Incorporated',
-      version: '2.1.3.1',
-      date: '03/21/2018',
-      confidence: 100,
-      matchType: 'Exact Chipset EDL Match',
-      infPath: 'F:\\Compiled Driver Disc (Full)\\UNL\\Qualcomm\\qcser.inf',
-      notes: 'Microsoft-certified Qualcomm HS-USB QDLoader 9008 driver. Replaces QHSUSB_BULK / QUSB_BULK error Code 28 with ready-to-flash COM port for UAT PRO & QFIL.'
-    });
-  }
-
-  // 4. Samsung Mobile USB Composite & Modem Match:
-  if (targetId.includes('VID_04E8') || devName.includes('samsung')) {
-    matches.push({
-      driverName: 'SAMSUNG_Android.inf (SAMSUNG Mobile USB Composite)',
-      provider: 'SAMSUNG Electronics Co., Ltd.',
-      version: '2.17.16.0',
-      date: '10/12/2021',
-      confidence: 95,
-      matchType: 'Phone Flashing Composite Match',
-      infPath: 'C:\\SamFwTool\\data\\drivers\\SAMSUNG_Android.inf',
-      notes: 'Official Samsung Mobile USB Composite and Modem diagnostic driver for Odin TAR inspection and MTP transfer.'
-    });
-  }
-
-  // 5. Android Fastboot & Bootloader Interface Match:
-  if (targetId.includes('VID_18D1') || targetId.includes('VID_2717') || devName.includes('fastboot') || devName.includes('bootloader')) {
-    matches.push({
-      driverName: 'android_winusb.inf (Android Bootloader Interface)',
-      provider: 'Google, Inc.',
-      version: '11.0.0.0',
-      date: '08/28/2020',
-      confidence: 95,
-      matchType: 'Bootloader Protocol Match',
-      infPath: 'C:\\Users\\bj90-mbp\\Desktop\\MTK Usb Driver v1.0.8\\MTK_Driver_ ext\\SP_Drivers_v2.0\\Android\\android_winusb.inf',
-      notes: 'Google WinUSB signed driver for Android Fastboot mode. Fixes "waiting for device" in fastboot command line and authorized flashing workflows.'
-    });
-  }
-
-  // 6. Apple Mobile / DFU / Recovery USB Diagnostic Match:
-  if (targetId.includes('VID_05AC&PID_1227') || targetId.includes('VID_05AC&PID_1281') || devName.includes('apple mobile')) {
-    matches.push({
-      driverName: 'Apple_Mobile_Device_USB_Diagnostic.inf (DFU/Recovery Interface)',
-      provider: 'Apple / libusbK Diagnostic',
-      version: '3.1.0.0',
-      date: '02/10/2022',
-      confidence: 90,
-      matchType: 'USB Diagnostic Driver',
-      infPath: 'C:\\SamFwTool\\data\\drivers\\pwndfu\\Apple_Mobile_Device_(DFU_Mode).inf',
-      notes: 'Apple Mobile Device DFU/Recovery USB diagnostic interface driver.'
-    });
-    matches.push({
-      driverName: 'usbaapl64.inf (Official Apple Mobile Device)',
-      provider: 'Apple Inc.',
-      version: '486.0.0.0',
-      date: '05/19/2021',
-      confidence: 90,
-      matchType: 'Standard Restore Driver',
-      infPath: 'C:\\SamFwTool\\data\\drivers\\apple\\x64\\usbaapl64.inf',
-      notes: 'Standard Apple Mobile Device driver for Finder/iTunes authorized firmware restore.'
-    });
-  }
-
-  // 7. General Apple Subsystem Match:
-  if (targetId.includes('VID_05AC') || targetId.includes('VEN_106B')) {
-    matches.push({
-      driverName: 'applemtp64.inf (Apple Multi-Touch Pro)',
-      provider: 'Apple Inc.',
-      version: '6.1.7800.2',
-      date: '01/08/2020',
-      confidence: 85,
-      matchType: 'Core Vendor Family Match',
-      infPath: 'C:\\ProgramData\\Apple\\Installer Cache\\Boot Camp 6.1.7748',
-      notes: 'Official Apple Boot Camp Multi-Touch driver package.'
-    });
-  }
-
   return matches;
 }
 
@@ -835,6 +845,7 @@ const server = http.createServer((req, res) => {
 
   // 2. Route Flashing Mode Driver
   if (pathname === '/api/phone/route' && req.method === 'POST') {
+    if (!INSTALL_ENABLED) return sendJson(res, 409, installRefusal('/api/phone/route'));
     readJsonBody(req, res, ({ mode }) => {
       if (PLATFORM !== 'win32') {
         return sendJson(res, 200, {
@@ -1055,6 +1066,7 @@ const server = http.createServer((req, res) => {
 
   // 4. Smart Auto-Fix & Diagnostics (Generalized Fix Button)
   if (pathname === '/api/fix/smart' && req.method === 'POST') {
+    if (!INSTALL_ENABLED) return sendJson(res, 409, installRefusal('/api/fix/smart'));
     readJsonBody(req, res, (payload) => {
       const devId = payload.deviceId;
       if (devId !== undefined && !isValidDeviceId(devId)) {
@@ -1266,6 +1278,7 @@ const server = http.createServer((req, res) => {
 
   // 5. Backward compatibility for /api/fix/trackpad (platform-guarded)
   if (pathname === '/api/fix/trackpad' && req.method === 'POST') {
+    if (!INSTALL_ENABLED) return sendJson(res, 409, installRefusal('/api/fix/trackpad'));
     if (PLATFORM !== 'win32') {
       scanSystemHardware().then((list) => {
         deviceCache = list;
