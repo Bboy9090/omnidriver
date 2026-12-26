@@ -103,6 +103,37 @@ async function main() {
     assert.strictEqual(m.packageVerification.installationAuthorized, false);
     assert.ok(!JSON.stringify(m).includes('C:\\\\'), 'no developer-local absolute path may appear');
   }
+  // Canonical ID and interface controls. A product substring is not an exact
+  // hardware-ID match; neither is a device-instance ID or a compatible ID.
+  const exactCases = [
+    ['wrong trackpad interface', {primaryHwId: 'USB\\VID_05AC&PID_0340&MI_01'}, false],
+    ['missing required interface', {primaryHwId: 'USB\\VID_05AC&PID_0340'}, false],
+    ['long product token', {primaryHwId: 'USB\\VID_05C6&PID_90080'}, false],
+    ['prefixed scanner text', {primaryHwId: 'Device USB\\VID_05AC&PID_0340&MI_02'}, false],
+    ['unknown bus', {primaryHwId: 'FIXTURE\\VID_05AC&PID_1281'}, false],
+    ['instance suffix', {primaryHwId: 'USB\\VID_05C6&PID_9008\\FIXTURE'}, false],
+    ['deviceId fallback', {deviceId: 'USB\\VID_05AC&PID_0340&MI_02'}, false],
+    ['copied deviceId fallback', {deviceId: 'USB\\VID_05AC&PID_0340&MI_02', primaryHwId: 'USB\\VID_05AC&PID_0340&MI_02', hardwareIds: []}, false],
+    ['normalized copied deviceId fallback', {deviceId: 'usb\\vid_05ac&pid_0340&mi_02', primaryHwId: 'USB\\VID_05AC&PID_0340&MI_02', hardwareIds: []}, false],
+    ['malformed explicit list', {hardwareIds: 'not an array', primaryHwId: 'USB\\VID_05AC&PID_0340&MI_02'}, false],
+    ['compatible-only ID', {compatibleIds: ['USB\\VID_05AC&PID_0340&MI_02']}, false],
+    ['noncanonical primary with authoritative list', {primaryHwId: 'USB\\VID_05AC&PID_0340&MI_02', hardwareIds: ['USB\\VID_05AC&PID_0340&MI_01']}, false],
+    ['malformed fields', {primaryHwId: 42, hardwareIds: [null, {}, 42], name: 42}, false],
+    ['valid lower-case exact trackpad interface', {primaryHwId: 'usb\\vid_05ac&pid_0340&mi_02'}, true],
+    ['actual reported ID list', {primaryHwId: 'USB\\VID_05AC&PID_0340&REV_0001&MI_02', hardwareIds: ['USB\\VID_05AC&PID_0340&REV_0001&MI_02', 'USB\\VID_05AC&PID_0340&MI_02']}, true],
+    ['valid complete product ID', {primaryHwId: 'USB\\VID_05C6&PID_9008'}, true]
+  ];
+  for (const [label, dev, expected] of exactCases) {
+    const result = matchDriverForDevice({name: 'Synthetic fixture', ...dev});
+    assert.strictEqual(result.some(m => m.evidence === 'EXACT_ID_MATCH'), expected, label);
+    for (const m of result) {
+      assert.strictEqual(m.infPath, null, label);
+      assert.strictEqual(m.packageVerification.installationAuthorized, false, label);
+    }
+  }
+  assert.ok(matchDriverForDevice({name: 'Synthetic fixture', primaryHwId: 'USB\\VID_05AC&PID_0340&MI_01'}).some(m => m.evidence === 'VENDOR_FAMILY_CANDIDATE'));
+  console.log('  ✓ 16 canonical hardware-ID fixture cases (including interface, bus, identifier boundaries, and observed list).');
+
   console.log(`  ✓ Matched Trackpad (${trackpadMatches[0].driverName}) & verified honest DFU diagnostic labeling.`);
   console.log('  ✓ Matcher negative controls: name-only, vendor-only, unrelated and empty inputs are never exact; no paths emitted.');
 
