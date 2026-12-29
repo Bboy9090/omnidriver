@@ -19,11 +19,9 @@ OmniDriver is an open-source hardware diagnostics, forensic auditing, and driver
   - **Generic Fallback Detection**: Automatically flags devices running on degraded inbox drivers (such as `msmouse.inf` or `basicdisplay.sys`) that lack vendor-specific features.
   - **Error Code Forensics**: Instantly detects and flags Windows PnP Error Codes (Code 10, Code 28, Code 43, etc.).
 - **Smart "Miracle Matcher" Engine**:
-  - Multi-tiered driver pairing algorithm:
-    - `[100% EXACT]`: Hardware ID string match.
-    - `[90-95% CORE]`: Vendor ID + Product ID + Interface match.
-    - `[75-80% COMPATIBLE]`: Compatible class specification match.
-    - `[60-70% HEURISTIC]`: Fallback matching based on vendor family and device class descriptors.
+  - The cross-platform web matcher reports `EXACT_ID_MATCH` only for complete canonical IDs equal to the catalog string, including a required interface; no numeric confidence or probability.
+  - Other results are `VENDOR_FAMILY_CANDIDATE` or `NAME_HEURISTIC_CANDIDATE`. A hardware-ID match is not package, signature, OS/architecture, or installation verification.
+  - Catalog metadata is unverified. The web installation paths remain disabled; the existing Windows desktop matcher is a separate implementation whose numeric scores and native repair paths are not qualified by the web evidence.
 - **MacBook Pro Boot Camp Specialization**:
   - Specialized diagnostic and recovery workflows for Apple hardware running Windows Boot Camp.
   - One-click restoration of MacBook Pro Precision Touchpad scrolling (`AmtPtpDevice.inf`) after corruption by mobile helper suites.

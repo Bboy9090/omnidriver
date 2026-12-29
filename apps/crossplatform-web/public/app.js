@@ -460,7 +460,7 @@ function renderMatches(matches, dev) {
   const container = document.getElementById('matcherResults');
   if (matches.length === 0) {
     container.innerHTML = `
-      <p style="font-size: 0.8rem; color: var(--text-muted); margin-bottom: 8px;">No local driver package matched this exact ID.</p>
+      <p style="font-size: 0.8rem; color: var(--text-muted); margin-bottom: 8px;">No catalog candidate was identified. Local driver packages were not verified.</p>
       <button class="btn btn-cyan" style="font-size: 0.8rem; padding: 6px 12px;" onclick="searchWeb('${escapeHtml(dev.primaryHwId)}')">
         🌐 Search Google Driver Catalog
       </button>

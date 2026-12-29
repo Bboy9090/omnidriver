@@ -532,16 +532,17 @@ const EVIDENCE_LABEL = Object.freeze({
   VENDOR_FAMILY_CANDIDATE: 'Vendor Family Candidate',
   NAME_HEURISTIC_CANDIDATE: 'Name Heuristic Candidate',
 });
-const MATCH_CAVEAT = 'Hardware-ID evidence does not establish OS or architecture compatibility, package integrity, signature validity, package availability or installation safety. Catalog provider, version and date are unverified claims.';
+const MATCH_CAVEAT = 'Exact means equality with the unverified catalog hardware-ID string, not a verified driver match. Hardware-ID evidence does not establish OS or architecture compatibility, package integrity, signature validity, package availability or installation safety. Catalog provider, version and date are unverified claims.';
 
-// Catalog rules. `ids` and `vendors` are tested against the hardware ID string.
+// Catalog rules. `ids` are full canonical catalog strings, not substring matches.
+// Vendor rules are evaluated only against canonical typed hardware IDs.
 // `names` are tested against the device name only and can never produce EXACT_ID_MATCH.
 // Developer-machine file paths are intentionally absent: no package location is trusted here.
 const DRIVER_CATALOG = [
   {
     driverName: 'AmtPtpDevice.inf (Mac Precision Touchpad)',
     provider: 'Bingxing Wang (Microsoft WHQL-Signed)', version: '2021.3979.1.1000', date: '06/02/2021',
-    ids: [/VID_05AC&PID_0340/], vendors: [], names: ['trackpad', 'touch pad'],
+    ids: [/^USB\\VID_05AC&PID_0340&MI_02$/], vendors: [], names: ['trackpad', 'touch pad'],
     notes: 'Catalog entry for the Apple internal trackpad (USB\\VID_05AC&PID_0340&MI_02).',
   },
   {
@@ -553,7 +554,7 @@ const DRIVER_CATALOG = [
   {
     driverName: 'qcser.inf (Qualcomm HS-USB QDLoader 9008)',
     provider: 'Qualcomm Incorporated', version: '2.1.3.1', date: '03/21/2018',
-    ids: [/VID_05C6&PID_9008/], vendors: [/VID_05C6/], names: ['qualcomm', 'qusb_bulk', 'qhsusb'],
+    ids: [/^USB\\VID_05C6&PID_9008$/], vendors: [/VID_05C6/], names: ['qualcomm', 'qusb_bulk', 'qhsusb'],
     notes: 'Catalog entry for Qualcomm HS-USB QDLoader 9008 (EDL). Only VID_05C6&PID_9008 identifies the EDL mode; other Qualcomm devices are not EDL devices.',
   },
   {
@@ -571,13 +572,13 @@ const DRIVER_CATALOG = [
   {
     driverName: 'Apple_Mobile_Device_USB_Diagnostic.inf (DFU/Recovery Interface)',
     provider: 'Apple / libusbK Diagnostic', version: '3.1.0.0', date: '02/10/2022',
-    ids: [/VID_05AC&PID_1227/, /VID_05AC&PID_1281/], vendors: [], names: ['apple mobile'],
+    ids: [/^USB\\VID_05AC&PID_1227$/, /^USB\\VID_05AC&PID_1281$/], vendors: [], names: ['apple mobile'],
     notes: 'Catalog entry for the Apple DFU/Recovery USB diagnostic interface.',
   },
   {
     driverName: 'usbaapl64.inf (Official Apple Mobile Device)',
     provider: 'Apple Inc.', version: '486.0.0.0', date: '05/19/2021',
-    ids: [/VID_05AC&PID_1227/, /VID_05AC&PID_1281/], vendors: [], names: ['apple mobile'],
+    ids: [/^USB\\VID_05AC&PID_1227$/, /^USB\\VID_05AC&PID_1281$/], vendors: [], names: ['apple mobile'],
     notes: 'Catalog entry for the standard Apple Mobile Device driver.',
   },
   {
@@ -588,20 +589,39 @@ const DRIVER_CATALOG = [
   },
 ];
 
-function classifyCatalogRule(rule, targetId, devName) {
-  if (rule.ids.some((re) => re.test(targetId))) return DRIVER_EVIDENCE.EXACT_ID_MATCH;
-  if (rule.vendors.some((re) => re.test(targetId))) return DRIVER_EVIDENCE.VENDOR_FAMILY_CANDIDATE;
-  if (rule.names.some((n) => devName.includes(n))) return DRIVER_EVIDENCE.NAME_HEURISTIC_CANDIDATE;
+// Device-instance IDs, free-form scanner descriptions and compatible IDs do not
+// establish an exact hardware ID. Windows may supply a ranked list containing
+// both revision-specific and less-specific but still observed hardware IDs.
+// Only the supplied canonical list (or a standalone reported primary ID when no
+// list exists) is eligible; never promote a deviceId fallback to hardware proof.
+function catalogHardwareIds(dev) {
+  const listed = Array.isArray(dev.hardwareIds) ? dev.hardwareIds : [];
+  const canonical = value => typeof value === 'string' ? value.trim().toUpperCase() : '';
+  const primary = canonical(dev.primaryHwId);
+  const explicitPrimary = primary && primary !== canonical(dev.deviceId) ? [primary] : [];
+  // A malformed explicit list is not proof, even if the primary field looks valid.
+  const raw = dev.hardwareIds != null && !Array.isArray(dev.hardwareIds)
+    ? [] : (listed.length ? listed : explicitPrimary);
+  const typedId = /^(?:(?:USB|SPI)\\VID_[0-9A-F]{4}(?:&PID_[0-9A-F]{4}(?:&REV_[0-9A-F]{4})?(?:&MI_[0-9A-F]{2})?)?|PCI\\VEN_[0-9A-F]{4}(?:&DEV_[0-9A-F]{4}(?:&SUBSYS_[0-9A-F]{8})?(?:&REV_[0-9A-F]{2})?)?)$/;
+  return [...new Set(raw.filter(id => typeof id === 'string')
+    .map(canonical).filter(id => typedId.test(id)))];
+}
+
+function classifyCatalogRule(rule, targetIds, devName) {
+  if (targetIds.some(id => rule.ids.some(re => re.test(id)))) return DRIVER_EVIDENCE.EXACT_ID_MATCH;
+  if (targetIds.some(id => rule.vendors.some(re => re.test(id)))) return DRIVER_EVIDENCE.VENDOR_FAMILY_CANDIDATE;
+  if (rule.names.some(n => devName.includes(n))) return DRIVER_EVIDENCE.NAME_HEURISTIC_CANDIDATE;
   return null;
 }
 
-function matchDriverForDevice(dev) {
+function matchDriverForDevice(input) {
+  const dev = input && typeof input === 'object' ? input : {};
   const matches = [];
-  const targetId = (dev.primaryHwId || dev.deviceId || '').toUpperCase();
-  const devName = (dev.name || '').toLowerCase();
+  const targetIds = catalogHardwareIds(dev);
+  const devName = typeof dev.name === 'string' ? dev.name.toLowerCase() : '';
 
   for (const rule of DRIVER_CATALOG) {
-    const evidence = classifyCatalogRule(rule, targetId, devName);
+    const evidence = classifyCatalogRule(rule, targetIds, devName);
     if (!evidence) continue;
     const nameOnlyNote = evidence === DRIVER_EVIDENCE.NAME_HEURISTIC_CANDIDATE
       ? ' Name-only candidate: the device name does not establish the hardware identity.'
